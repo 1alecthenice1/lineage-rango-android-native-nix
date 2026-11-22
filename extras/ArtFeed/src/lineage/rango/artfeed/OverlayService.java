@@ -34,6 +34,11 @@ public class OverlayService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        // before anything touches FeedStore (its Sources read the key once)
+        Sources.europeanaKey = getString(R.string.europeana_key).trim();
+        Sources.harvardKey = getString(R.string.harvard_key).trim();
+        FeedStore.init(this);
+        ImageLoader.init(this);
         try {
             if (HttpResponseCache.getInstalled() == null) {
                 HttpResponseCache.install(new File(getCacheDir(), "http"), 64L * 1024 * 1024);

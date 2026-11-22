@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Europeana API key (free, from Europeana's API registration page). Empty = Europeana off. -->
+<resources>
+    <string name="europeana_key" translatable="false"></string>
+    <!-- Harvard Art Museums API key (free, from the museums' API page). Empty = off. -->
+    <string name="harvard_key" translatable="false"></string>
+</resources>

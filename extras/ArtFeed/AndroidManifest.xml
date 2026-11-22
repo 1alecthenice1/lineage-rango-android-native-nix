@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Art feed: the page left of the home screen ("minus one"), showing public-domain
-     artwork from museum open-access collections instead of Google's news feed.
+<!-- Art feed: the page left of the home screen ("minus one"), showing artwork from
+     museum collections (public domain, and modern works shown by their museums) instead of Google's news feed.
      Served to the launcher over the launcher-overlay protocol (OverlayService);
      the launcher patch in patches/packages/apps/Launcher3 points at this package. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -10,6 +10,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- "Wallpaper: Home / Lock / Both" on a card (normal permission) -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- privileged (privapp-permissions-lineage.rango.artfeed.xml): "open in browser"
          from the overlay window, which Android otherwise treats as a background start -->
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />

@@ -6,8 +6,10 @@
 # Tools: Google's build-tools 36.1 + platform 36 in ~/.cache/android-sdk (sha1-checked
 # downloads); javac/d8/apksigner run natively, aapt2 + zipalign are x86-64 → run in the
 # lineage-sign container through qemu-user (NixOS: boot.binfmt.emulatedSystems = [ "x86_64-linux" ]).
-# The dev APK is signed with a throwaway debug key: before installing a build that
-# contains ArtFeed (build 12+), `adb uninstall lineage.rango.artfeed` first.
+# The dev APK is signed with a throwaway debug key and installs as a separate app,
+# lineage.rango.artfeed.dev, next to the system ArtFeed (build 12+), so it never
+# collides with it; the launcher keeps binding the system one, the test activity
+# binds the dev copy. Remove it with `adb uninstall lineage.rango.artfeed.dev`.
 set -euo pipefail
 ok()   { printf '\033[32m✓ %s\033[0m\n' "$*"; }
 fail() { printf '\033[31m✗ %s\033[0m\n' "$*"; exit 1; }
@@ -23,14 +25,16 @@ img=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^lineage-sig
 x86() { docker run --rm --platform linux/amd64 -v /nix/store:/nix/store:ro -v /run/binfmt:/run/binfmt:ro \
           -v "$sdk":/sdk:ro -v "$src":/src:ro -v "$out":/out "$img" "$@"; }
 
-rm -rf "$out/build"; mkdir -p "$out/build/classes"
+dev=lineage.rango.artfeed.dev
+rm -rf "$out/build"; mkdir -p "$out/build/classes" "$out/build/gen"
 x86 /sdk/android-16/aapt2 compile --dir /src/res -o /out/build/res.zip
 x86 /sdk/android-16/aapt2 link -I /sdk/android-36/android.jar --manifest /src/AndroidManifest.xml \
     --min-sdk-version 34 --target-sdk-version 36 \
+    --rename-manifest-package $dev --custom-package lineage.rango.artfeed --java /out/build/gen \
     -o /out/build/base.apk /out/build/res.zip
 ok "resources"
 "$jdk/javac" -Xlint:-options -Werror -source 17 -target 17 -encoding UTF-8 -classpath "$jar" \
-    -d "$out/build/classes" $(find "$src/src" -name '*.java')
+    -d "$out/build/classes" $(find "$src/src" "$out/build/gen" -name '*.java')
 ok "javac"
 "$jdk/java" -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 34 --lib "$jar" \
     --output "$out/build" $(find "$out/build/classes" -name '*.class')
@@ -48,4 +52,4 @@ ok "signed: $out/ArtFeed-dev.apk ($(du -h "$out/ArtFeed-dev.apk" | cut -f1))"
 
 adb get-state >/dev/null 2>&1 || fail "phone not connected over adb"
 adb install -r "$out/ArtFeed-dev.apk" >/dev/null && ok "installed"
-adb shell am start -n lineage.rango.artfeed/.PreviewActivity >/dev/null && ok "overlay test started on the phone"
+adb shell am start -n $dev/lineage.rango.artfeed.PreviewActivity >/dev/null && ok "overlay test started on the phone"

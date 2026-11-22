@@ -14,7 +14,7 @@ The device-independent native-Nix part is published separately and documented th
 repository is its worked example: the complete build, signing, relock and update
 pipeline for one device.
 
-Status (2026-11-16): build 11 on the phone, bootloader locked with our key. Native Nix
+Status (2026-11-22): build 13 on the phone, bootloader locked with our key. Native Nix
 test suite all passing (glibc programs, `home-manager switch`, local builds, Python
 multiprocessing, interactive bash). Updates install via the Updater app (local
 update) **and** recovery sideload, both accepting only our key. No root (Magisk is
@@ -62,7 +62,7 @@ optional at signing time, off since build 10).
 | Own boot animation + wallpaper | `extras/` |
 | Native `/nix` for one app (Nix without proot): zygote bind + seccomp + `/usr/bin` + `/dev/shm`, `nix_app` SELinux domain pinned to Nix-on-Droid's F-Droid key, phantom process killer off | `patches/{bionic,frameworks/base,system/sepolicy}`, `extras/`, [android-native-nix](https://github.com/1alecthenice1/android-native-nix), [docs/nix-design.md](docs/nix-design.md) |
 | Quick Share extension keeps Google's signature (build 12+) | `patches/device/google/rango` — see below |
-| Art feed instead of Google's news on the page left of the home screen (build 12+): public-domain works from The Met + Cleveland Museum of Art, all departments in shuffled rotation | `extras/ArtFeed`, `patches/packages/apps/Launcher3`; dev build + phone install: `steps/artfeed-dev.sh` |
+| Art feed instead of Google's news on the page left of the home screen (build 12+): public-domain works from The Met, Cleveland, Art Institute of Chicago, Rijksmuseum, Wellcome Collection, SMK and (with a free key in `extras/ArtFeed/res/values/keys.xml`) Europeana; modern + contemporary works (1945–, shown with the museum's © line) from Chicago and (with a key) Harvard Art Museums — weighted by source, departments in shuffled rotation; an unreachable source sits out 30 min–6 h; favourites (long-press, "Saved"), set as wallpaper (home / lock / both, larger rendition where the museum has one), no repeats across restarts (last 5,000), opens at once with the last batch, 600 px images on metered networks (build 13+) | `extras/ArtFeed`, `patches/packages/apps/Launcher3`; dev build + phone install: `steps/artfeed-dev.sh` |
 | `user` build variant | not `userdebug` like official builds |
 
 ## Findings worth knowing (Android 17 / LineageOS 24 / rango)
