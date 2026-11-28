@@ -5,9 +5,10 @@
 # branch cinnamonbun = Android 17, synced to vendor/gapps via local manifest)
 $(call inherit-product, vendor/gapps/arm64/arm64-vendor.mk)
 
-# Boot animation: the boot logo's flow lines (generative-art Flow seed 23,
-# ~/art/boot-logo BootAnim.hs + pack-bootanim.sh); read by vendor/lineage's
-# BoardConfigSoong.mk instead of generating LineageOS's own
+# Boot animation: the boot logo's flow lines (generative-art, ~/art/boot-logo
+# BootAnim.hs + pack-bootanim.sh), a new seed every build = the build number
+# (steps/bootanim.sh; seed + hash in media/bootanimation.seed, the zip itself isn't
+# tracked); read by vendor/lineage's BoardConfigSoong.mk instead of LineageOS's own
 TARGET_BOOTANIMATION := vendor/extras/media/bootanimation.zip
 
 # Default wallpaper: NOT an overlay here — LineageOS's own fills every density
@@ -45,6 +46,17 @@ SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += vendor/extras/sepolicy/private
 # Art feed instead of Google's news feed on the page left of the home screen
 # (extras/ArtFeed; Launcher3 binds it via patches/packages/apps/Launcher3)
 PRODUCT_PACKAGES += ArtFeed
+
+# Nix bridge: clipboard, notifications, media index and "open" for the Nix environment
+# in Nix-on-Droid (extras/NixBridge, client `droid`; sepolicy patch 0004)
+PRODUCT_PACKAGES += NixBridge
+
+# Tailnet for every app (docs/tailnet.md, option C):
+# official tailscaled (userspace) + tun2socks; OFF unless switched on (`adb shell setprop sys.rango.tailnet 1`)
+# (test build). Binaries fetched + sha256-checked by steps/tailnet-fetch.sh.
+PRODUCT_PACKAGES += rango_tailscaled rango_tailscale rango_tun2socks tailnet-routes tailnet-login
+# build 20: Tailnet tile + auto-start on chosen networks (extras/TailnetSwitch, system user)
+PRODUCT_PACKAGES += TailnetSwitch
 
 # Updates: no official channel (our recovery only accepts OTAs signed with our
 # key, so offering LineageOS's builds would just fail after a 1.7 GB download).

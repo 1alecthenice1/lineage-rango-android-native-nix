@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- themed-icon layer (monochrome): the original frame + hill + sun, centred in the
+     adaptive icon's 108 dp canvas (safe zone = central 66 dp) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="30">
+        <path android:fillColor="#FFFFFF" android:pathData="M8,36l10,-12l7,8l5,-5l10,9v4h-32z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M33,16m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:pathData="M5,5h38v38h-38z" />
+    </group>
+</vector>

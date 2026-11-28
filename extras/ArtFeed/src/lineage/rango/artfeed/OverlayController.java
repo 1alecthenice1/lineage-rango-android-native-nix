@@ -48,6 +48,7 @@ final class OverlayController implements FeedView.Host {
     private IBinder callback;
     private float progress;
     private boolean scrolling, shown;
+    private FeedView feed;
     private ValueAnimator anim;
 
     OverlayController(Context ctx) {
@@ -66,12 +67,14 @@ final class OverlayController implements FeedView.Host {
         dialog = new Dialog(themed, android.R.style.Theme_DeviceDefault_NoActionBar) {
             @Override
             public void onBackPressed() {   // also reached from the predictive-back callback
+                if (feed != null && feed.closeZoom()) return;   // Back first leaves the zoom view
                 close(1);
             }
         };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         root = new SwipeFrame(themed);
-        root.addView(new FeedView(themed, this), new FrameLayout.LayoutParams(
+        feed = new FeedView(themed, this);
+        root.addView(feed, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -83,6 +86,9 @@ final class OverlayController implements FeedView.Host {
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+        // the search box: keyboard resizes the feed instead of covering it
+        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
         WindowManager.LayoutParams a = w.getAttributes();

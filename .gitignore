@@ -6,3 +6,5 @@ keys/
 .gcp.env
 !extras/media/*.zip
 .local.env
+extras/tailnet/bin/
+extras/media/bootanimation.zip

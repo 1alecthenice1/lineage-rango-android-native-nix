@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Runtime permissions of the Nix bridge, granted by DefaultPermissionGrantPolicy at
+     first boot and after each OTA: notifications (`droid notify`) and read access to
+     photos/videos/music (`droid open` hands the viewer a read grant). -->
+<exceptions>
+    <exception package="lineage.rango.nixbridge">
+        <permission name="android.permission.POST_NOTIFICATIONS" fixed="false" />
+        <permission name="android.permission.READ_MEDIA_IMAGES" fixed="false" />
+        <permission name="android.permission.READ_MEDIA_VIDEO" fixed="false" />
+        <permission name="android.permission.READ_MEDIA_AUDIO" fixed="false" />
+        <!-- Share → Nix-on-Droid runs ~/.nix-profile/bin/nix-inbox there (build 18) -->
+        <permission name="com.termux.nix.permission.RUN_COMMAND" fixed="false" />
+    </exception>
+</exceptions>

@@ -6,17 +6,26 @@
 #   ./steps/build.sh          start (or reattach if running)
 #   ./steps/build.sh status   last log lines
 #   SYNC=0 ./steps/build.sh   rebuild on the same VM without repo sync (incremental)
+#   APT_SNAPSHOT= ./steps/build.sh   container packages from the live Ubuntu mirror instead of the
+#                             dated snapshot (when snapshot.ubuntu.com is slow)
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 case "${1:-start}" in
   status) vm_ssh 'tail -c 20000 /src/build.log | tr "\r" "\n" | grep -v "^\s*$" | tail -n 15; echo; grep "^===" /src/build.log | tail -4' ;;
   start)
+    ./steps/tailnet-fetch.sh || fail "tailnet binaries (steps/tailnet-fetch.sh)"
+    # per-build boot animation (steps/bootanim.sh <n>): the untracked zip must be the
+    # one bootanimation.seed records
+    read -r seed sum < extras/media/bootanimation.seed 2>/dev/null || fail "no extras/media/bootanimation.seed — run steps/bootanim.sh <build number>"
+    [ "$(sha256sum extras/media/bootanimation.zip 2>/dev/null | cut -d' ' -f1)" = "$sum" ] \
+      || fail "extras/media/bootanimation.zip is not seed $seed's — run steps/bootanim.sh <build number>"
+    ok "boot animation: seed $seed"
     rsync -a --delete -e "ssh ${SSH_OPTS[*]}" vm/remote-build.sh vm/Containerfile patches extras "builder@$(vm_ip):/src/" || fail "copy"
     if [ "${BUILD_ENV:-container}" = container ]; then
       # same uid inside (keep-id) so /src stays builder-owned; HOME on /src
       # seccomp unconfined: Bazel's linux-sandbox (kernel build) creates nested namespaces;
       # no pids limit + host ulimits: podman's default 2048 pids broke 56 parallel javac/turbine
-      run='mkdir -p /src/home /src/ctx && podman build -q -t lineage-env -f /src/Containerfile /src/ctx >/dev/null && podman run --rm --userns=keep-id --security-opt seccomp=unconfined --pids-limit=-1 --ulimit host -e HOME=/src/home -e SYNC='"${SYNC:-1}"' -v /src:/src -w /src lineage-env bash /src/remote-build.sh'
+      run='mkdir -p /src/home /src/ctx && podman build -q '"${APT_SNAPSHOT+--build-arg APT_SNAPSHOT=$APT_SNAPSHOT}"' -t lineage-env -f /src/Containerfile /src/ctx >/dev/null && podman run --rm --userns=keep-id --security-opt seccomp=unconfined --pids-limit=-1 --ulimit host -e HOME=/src/home -e SYNC='"${SYNC:-1}"' -v /src:/src -w /src lineage-env bash /src/remote-build.sh'
     else
       run='aosp-env /src/remote-build.sh'
     fi

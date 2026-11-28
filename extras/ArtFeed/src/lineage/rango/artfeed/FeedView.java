@@ -2,8 +2,10 @@ package lineage.rango.artfeed;
 
 import android.app.WallpaperManager;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -13,6 +15,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.PopupMenu;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
@@ -45,8 +51,11 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
     private final Adapter adapter = new Adapter();
     private final Set<String> expanded = new HashSet<>();
     private final TextView status;
-    private TextView savedButton, subtitle;
+    private TextView savedButton, subtitle, searchButton;
+    private LinearLayout searchRow;
+    private EditText searchBox;
     private int columnWidth;
+    private ZoomView zoom;
 
     FeedView(Context context, Host host) {
         super(context);
@@ -69,7 +78,7 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
             @Override public void onScrollStateChanged(AbsListView v, int state) { }
             @Override
             public void onScroll(AbsListView v, int first, int visible, int total) {
-                if (!store.showingSaved && !store.items.isEmpty() && store.error == null
+                if (!store.showingSaved && !store.searching && !store.items.isEmpty() && store.error == null
                         && first + visible >= total - 4) {
                     store.loadMore();
                 }
@@ -89,6 +98,7 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
 
     @Override
     protected void onDetachedFromWindow() {
+        closeZoom();
         store.removeListener(this);
         super.onDetachedFromWindow();
     }
@@ -102,12 +112,75 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
     private void updateHeader() {
         if (savedButton == null) return;
         savedButton.setText(store.showingSaved ? "Feed" : "Saved");
-        subtitle.setText(store.showingSaved
+        savedButton.setVisibility(store.searching ? GONE : VISIBLE);
+        if (searchButton != null) searchButton.setVisibility(store.searching ? GONE : VISIBLE);
+        if (searchRow != null) searchRow.setVisibility(store.searching ? VISIBLE : GONE);
+        subtitle.setText(store.searching ? "Search by meaning (NPU) and the museums' catalogues"
+                : store.showingSaved
                 ? store.saved.size() + " saved · long-press a card to remove it"
                 : "Museum collections, ancient to contemporary");
     }
 
     void scrollToTop() { list.setSelection(0); }
+
+    /** ⋯: daily art wallpaper (source + target) and "set one now". */
+    private void showMenu(View anchor) {
+        Context c = getContext();
+        PopupMenu m = new PopupMenu(c, anchor);
+        String mode = DailyWallpaper.mode(c), target = DailyWallpaper.target(c);
+        String[] modeLabels = {"Daily wallpaper: off", "Daily wallpaper: from favourites", "Daily wallpaper: new works"};
+        String[] targetLabels = {"…on the home screen", "…on the lock screen", "…on both"};
+        for (int i = 0; i < 3; i++) {
+            m.getMenu().add(1, i, i, modeLabels[i]).setCheckable(true)
+                    .setChecked(DailyWallpaper.MODES[i].equals(mode));
+        }
+        m.getMenu().setGroupCheckable(1, true, true);
+        for (int i = 0; i < 3; i++) {
+            m.getMenu().add(2, 10 + i, 10 + i, targetLabels[i]).setCheckable(true)
+                    .setChecked(DailyWallpaper.TARGETS[i].equals(target));
+        }
+        m.getMenu().setGroupCheckable(2, true, true);
+        m.getMenu().add(3, 20, 20, "Set a new wallpaper now");
+        m.getMenu().add(4, 30, 30, "For you: now and then a work like a favourite").setCheckable(true)
+                .setChecked(FeedStore.forYouOn(c));
+        m.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (id < 3) DailyWallpaper.set(c, DailyWallpaper.MODES[id], DailyWallpaper.target(c));
+            else if (id < 13) DailyWallpaper.set(c, DailyWallpaper.mode(c), DailyWallpaper.TARGETS[id - 10]);
+            else if (id == 30) {
+                boolean on = !FeedStore.forYouOn(c);
+                FeedStore.setForYou(c, on);
+                Toast.makeText(c, on ? "For you on: about one card in 24, marked ✦" : "For you off",
+                        Toast.LENGTH_SHORT).show();
+            }
+            else DailyWallpaper.now(c, err -> Toast.makeText(c, err != null ? err : "Wallpaper set ✓",
+                    Toast.LENGTH_SHORT).show());
+            return true;
+        });
+        m.show();
+    }
+
+    /** Full-screen, zoomable view of a work; starts with the card's bitmap. */
+    private void openZoom(Artwork a, Bitmap first) {
+        closeZoom();
+        zoom = new ZoomView(getContext(), a, first, this::closeZoom);
+        addView(zoom, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        zoom.requestApplyInsets();
+    }
+
+    /** Closes the zoom view, else the search; false if neither was open (Back then closes the feed). */
+    boolean closeZoom() {
+        if (zoom == null && store.searching) {
+            if (searchBox != null) searchBox.setText("");
+            store.closeSearch();
+            return true;
+        }
+        if (zoom == null) return false;
+        zoom.dispose();
+        removeView(zoom);
+        zoom = null;
+        return true;
+    }
 
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
@@ -127,6 +200,12 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
 
     private void updateStatus() {
         updateHeader();
+        if (store.searching) {
+            status.setText(store.searchStatus == null
+                    ? "Type what you're looking for: a subject, a mood, a colour, an artist…"
+                    : store.searchStatus);
+            return;
+        }
         if (store.showingSaved) {
             status.setText(store.saved.isEmpty() ? "Nothing saved yet — long-press a card to keep it" : "");
             return;
@@ -149,6 +228,18 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
         titles.addView(title);
         titles.addView(subtitle);
         h.addView(titles, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        searchButton = text(15, GREEN, Typeface.BOLD);
+        searchButton.setText("Search");
+        searchButton.setPadding(dp(14), dp(8), dp(6), dp(8));
+        searchButton.setOnClickListener(v -> {
+            expanded.clear();
+            store.openSearch();
+            scrollToTop();
+            searchBox.requestFocus();
+            InputMethodManager im = getContext().getSystemService(InputMethodManager.class);
+            if (im != null) im.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT);
+        });
+        h.addView(searchButton);
         savedButton = text(15, GREEN, Typeface.BOLD);
         savedButton.setPadding(dp(14), dp(8), dp(14), dp(8));
         savedButton.setOnClickListener(v -> {
@@ -163,8 +254,53 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
         shuffle.setBackground(round(GREEN, dp(18)));
         shuffle.setOnClickListener(v -> { expanded.clear(); store.shuffle(); scrollToTop(); });
         h.addView(shuffle);
+        TextView more = text(20, GREEN, Typeface.BOLD);
+        more.setText("⋯");
+        more.setPadding(dp(12), dp(4), dp(4), dp(8));
+        more.setOnClickListener(this::showMenu);
+        h.addView(more);
+
+        // search row (shown while searching): box + close
+        searchRow = new LinearLayout(getContext());
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setPadding(dp(4), 0, dp(4), dp(12));
+        searchBox = new EditText(getContext());
+        searchBox.setSingleLine(true);
+        searchBox.setHint("stormy sea, red boat, cranes in snow…");
+        searchBox.setTextColor(FG);
+        searchBox.setHintTextColor(GREY);
+        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        searchBox.setBackground(round(BG_CARD, dp(18)));
+        searchBox.setPadding(dp(16), dp(10), dp(16), dp(10));
+        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchBox.setOnEditorActionListener((v, action, ev) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH && ev == null) return false;
+            store.search(searchBox.getText().toString());
+            InputMethodManager im = getContext().getSystemService(InputMethodManager.class);
+            if (im != null) im.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+            searchBox.clearFocus();
+            return true;
+        });
+        searchRow.addView(searchBox, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        TextView close = text(18, GREEN, Typeface.BOLD);
+        close.setText("✕");
+        close.setPadding(dp(14), dp(8), dp(10), dp(8));
+        close.setOnClickListener(v -> {
+            InputMethodManager im = getContext().getSystemService(InputMethodManager.class);
+            if (im != null) im.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+            searchBox.setText("");
+            store.closeSearch();
+            scrollToTop();
+        });
+        searchRow.addView(close);
+
+        LinearLayout whole = new LinearLayout(getContext());
+        whole.setOrientation(LinearLayout.VERTICAL);
+        whole.addView(h);
+        whole.addView(searchRow);
         updateHeader();
-        return h;
+        return whole;
     }
 
     private final class Adapter extends BaseAdapter {
@@ -184,7 +320,7 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
     /** One artwork. */
     private final class Card extends LinearLayout {
         private final ArtImage image;
-        private final TextView title, byline, details, link, badge, save, wallStatus;
+        private final TextView title, byline, details, link, badge, save, wallStatus, similar;
         private final LinearLayout wall;
         private Artwork art;
 
@@ -209,6 +345,12 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
             bp.setMargins(0, dp(10), dp(10), 0);
             frame.addView(badge, bp);
             box.addView(frame, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            // tap the image: full screen with zoom (a tap on the text still expands the card)
+            image.setOnClickListener(v -> {
+                if (art == null) return;
+                Drawable d = image.getDrawable();
+                if (d instanceof BitmapDrawable) openZoom(art, ((BitmapDrawable) d).getBitmap());
+            });
             LinearLayout texts = new LinearLayout(ctx);
             texts.setOrientation(VERTICAL);
             texts.setPadding(dp(16), dp(12), dp(16), dp(14));
@@ -220,11 +362,19 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
             details.setPadding(0, dp(8), 0, 0);
             link = text(14, GREEN, Typeface.BOLD);
             link.setPadding(0, dp(10), 0, 0);
-            link.setText("Open on the museum's site");
             link.setOnClickListener(v -> { if (art != null) host.openUrl(art.pageUrl); });
             save = text(14, GREEN, Typeface.BOLD);
             save.setPadding(0, dp(12), 0, 0);
             save.setOnClickListener(v -> { if (art != null) toggleSave(); });
+            similar = text(14, GREEN, Typeface.BOLD);
+            similar.setPadding(0, dp(12), 0, 0);
+            similar.setText("More like this");
+            similar.setOnClickListener(v -> {
+                if (art == null) return;
+                expanded.clear();
+                store.similar(art);
+                scrollToTop();
+            });
             wall = new LinearLayout(ctx);
             wall.setOrientation(HORIZONTAL);
             wall.setGravity(Gravity.CENTER_VERTICAL);
@@ -241,6 +391,7 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
             texts.addView(byline);
             texts.addView(details);
             texts.addView(save);
+            texts.addView(similar);
             texts.addView(wall);
             texts.addView(wallStatus);
             texts.addView(link);
@@ -299,11 +450,17 @@ final class FeedView extends FrameLayout implements FeedStore.Listener {
             details.setText(Artwork.join("\n", art.origin, art.medium,
                     art.museum + " · " + art.rights));
             details.setVisibility(open ? VISIBLE : GONE);
+            link.setText("Open on " + art.site());
             link.setVisibility(open && !art.pageUrl.isEmpty() ? VISIBLE : GONE);
             boolean isSaved = store.isSaved(art);
-            badge.setVisibility(isSaved ? VISIBLE : GONE);
+            String why = isSaved ? null : store.forYouReason(art);
+            badge.setText(isSaved ? "♥ Saved" : why != null ? "✦ " + why : "");
+            badge.setBackground(round(isSaved ? GREEN : BG_IMAGE, dp(12)));
+            badge.setTextColor(isSaved ? BG : GREEN);
+            badge.setVisibility(isSaved || why != null ? VISIBLE : GONE);
             save.setText(isSaved ? "♥ Saved — tap to remove" : "♡ Save");
             save.setVisibility(open ? VISIBLE : GONE);
+            similar.setVisibility(open ? VISIBLE : GONE);
             wall.setVisibility(open ? VISIBLE : GONE);
             if (!open) wallStatus.setVisibility(GONE);
         }

@@ -7,6 +7,9 @@ allow zygote nix_mnt_file:dir { getattr mounton };
 # ro.nix.package: which app gets /nix (set at build time, read by zygote)
 system_internal_prop(nix_config_prop)
 get_prop(zygote, nix_config_prop)
+# webview_zygote inherits zygote's property mappings and touches this one (build 21:
+# 2 denials per boot); it has no use for it — don't log
+dontaudit webview_zygote nix_config_prop:file { read open getattr map };
 
 # /dev/shm (patch 0007): init creates the empty mountpoint; zygote mounts a tmpfs on
 # it for the Nix app with context= the app data dir's label (app_data_file + MLS
@@ -27,3 +30,12 @@ allow app_data_file app_data_file:filesystem associate;
 # Terminal ioctls (TCGETS2 …) and hard links: in the nix_app domain
 # (patches/system/sepolicy/0001-nix_app-domain.patch) since build 11. Build 10 had an
 # ioctl rule here on `devpts` — ineffective: app ptys are untrusted_app_all_devpts.
+
+# isatty() on files and pipes: Python (and ssh) ask every file they open whether it is a
+# terminal; glibc >= 2.42 does that with TCGETS2 (0x542a), refused outside ptys → 25
+# denials per rfscan run in build 21. The answer is "not a terminal" either way
+# (ENOTTY vs EACCES), so only hide it — nothing new is allowed.
+dontaudit nix_app app_data_file:file ioctl;
+dontauditxperm nix_app app_data_file:file ioctl TCGETS2;
+dontaudit nix_app self:fifo_file ioctl;
+dontauditxperm nix_app self:fifo_file ioctl TCGETS2;

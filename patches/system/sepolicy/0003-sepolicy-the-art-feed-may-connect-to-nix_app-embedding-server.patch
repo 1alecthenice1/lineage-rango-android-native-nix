@@ -1,0 +1,35 @@
+From abd46aa1cbf6d98f9e3ffa991e09e7776977108f Mon Sep 17 00:00:00 2001
+From: 1alecthenice1 <188545014+1alecthenice1@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 01:30:54 +0000
+Subject: [PATCH] sepolicy: the art feed (priv_app) may connect to nix_app's
+ embedding server
+
+ArtFeed searches artworks by meaning with embeddings from the NPU model that
+Nix-on-Droid keeps loaded (tpu-embed), over the abstract Unix socket
+@lineage.rango.tpu-embed. The server accepts only its own uid or a priv_app
+peer. No neverallow covers priv_app -> nix_app unix_stream_socket connectto.
+---
+ private/nix_app.te | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/private/nix_app.te b/private/nix_app.te
+index d5491da..2d239b7 100644
+--- a/private/nix_app.te
++++ b/private/nix_app.te
+@@ -78,6 +78,13 @@ allow nix_app app_data_file:file link;
+ # 2026-11-22). Same scope as above: the app's own data only.
+ allow nix_app app_data_file:sock_file link;
+ 
++# The art feed (lineage-rango ArtFeed, a privileged system app → priv_app_36, in the
++# priv_app_all attribute) asks the
++# embedding server in this app (tpu-embed, Nix-on-Droid) for NPU embeddings to search
++# artworks by meaning, over the abstract Unix socket @lineage.rango.tpu-embed. The
++# server itself accepts only its own uid or a priv_app peer (SO_PEERCRED/SO_PEERSEC).
++allow priv_app_all nix_app:unix_stream_socket connectto;
++
+ # Terminal ioctls: domain.te limits every domain to unpriv_tty_ioctls on ptys
+ # (TCGETS/TCSETS*); glibc >= 2.42 implements tcgetattr/tcsetattr with the termios2
+ # variants (TCGETS2 = 0x542a …) → native glibc bash had no prompt/line editing and
+-- 
+2.51.2
+

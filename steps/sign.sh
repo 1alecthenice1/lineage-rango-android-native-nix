@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Sign a build at home, with our keys, Magisk in init_boot.
+# Sign a build at home, with our keys (no root: Magisk only with MAGISK=1).
 #   ./steps/sign.sh <build dir with target_files + otatools.zip> [keys dir]
 # Runs Android's x86-64 otatools in an x86-64 Ubuntu container under QEMU
 # emulation (NixOS: boot.binfmt.emulatedSystems = [ "x86_64-linux" ]); rootless Docker. Output in
-# <build dir>/signed/. MAGISK=0 skips root. VBMETA_ONLY=1 re-does only vbmeta of
+# <build dir>/signed/. MAGISK=1 patches Magisk (root) into init_boot — off by default since
+# 2026-11-25 (user: nothing needs root; a locked phone without root). VBMETA_ONLY=1 re-does only vbmeta of
 # <build dir>/signed (firmware descriptors) → <build dir>/signed-vbmeta/. Keys are mounted read-only and
 # never copied anywhere.
 set -euo pipefail
@@ -49,7 +50,7 @@ if [ "${VBMETA_ONLY:-0}" = 1 ]; then
 else
   out=$b/signed; mkdir -p "$out" && [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
   ln "$b"/*-target_files*.zip "$b/otatools.zip" "$in/" 2>/dev/null || cp "$b"/*-target_files*.zip "$b/otatools.zip" "$in/"
-  if [ "${MAGISK:-1}" = 1 ]; then cp "${MAGISK_APK:-$HOME/phone/rango/Magisk-v31.1.apk}" "$in/Magisk.apk"; fi
+  if [ "${MAGISK:-0}" = 1 ]; then cp "${MAGISK_APK:-$HOME/phone/rango/Magisk-v31.1.apk}" "$in/Magisk.apk"; fi
 fi
 # x86-64 Ubuntu (same pinned digest as the build container) + tools/sign-packages.txt.
 # Made with run + commit, not `docker build`: build steps can't get the

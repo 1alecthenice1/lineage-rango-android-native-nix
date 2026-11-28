@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The art feed may ask Nix-on-Droid (com.termux.nix) to start its NPU embedding server
+     for search (NixStarter.java). Granted by DefaultPermissionGrantPolicy when the
+     permission exists, i.e. Nix-on-Droid is installed: at first boot and after each OTA.
+     If Nix-on-Droid is installed later: adb shell pm grant lineage.rango.artfeed
+     com.termux.nix.permission.RUN_COMMAND -->
+<exceptions>
+    <exception package="lineage.rango.artfeed">
+        <permission name="com.termux.nix.permission.RUN_COMMAND" fixed="false" />
+    </exception>
+</exceptions>

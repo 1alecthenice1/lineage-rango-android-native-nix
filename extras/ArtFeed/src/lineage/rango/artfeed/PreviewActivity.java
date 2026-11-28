@@ -24,6 +24,7 @@ import android.widget.TextView;
  * window as the parent, and forwards a rightward swipe as startScroll / onScroll /
  * endScroll. Shows what the service reports back (status, scroll progress).
  *   adb shell am start -n lineage.rango.artfeed/.PreviewActivity
+ * With {@code --ez selftest true [--ei rounds N]} it runs {@link SelfTest} instead.
  */
 public class PreviewActivity extends Activity {
     private static final String TAG = OverlayService.TAG;
@@ -88,6 +89,12 @@ public class PreviewActivity extends Activity {
         l.addView(open);
         setContentView(l);
         showInfo();
+        // dev copy only: the system app's activity is exported, and the test makes
+        // a few hundred requests
+        if (getIntent().getBooleanExtra("selftest", false) && getPackageName().endsWith(".dev")) {
+            info.setText("Self-test running — results in logcat (tag " + SelfTest.TAG + ")");
+            new SelfTest(this, getIntent().getIntExtra("rounds", 2)).runInBackground();
+        }
         Intent i = new Intent("com.android.launcher3.WINDOW_OVERLAY")
                 .setPackage(getPackageName())
                 .setData(Uri.parse("app://" + getPackageName() + ":" + Process.myUid() + "?v=9&cv=14"));

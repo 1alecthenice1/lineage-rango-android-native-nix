@@ -45,7 +45,7 @@ set -e
 cd /work && unzip -q /in/Magisk.apk lib/x86_64/libmagiskboot.so && cp lib/x86_64/libmagiskboot.so magiskboot && chmod +x magiskboot
 cp /in/init_boot.img ib.img && ./magiskboot unpack ib.img >/dev/null
 st=0; ./magiskboot cpio ramdisk.cpio test || st=$?   # 0 = stock, 1 = Magisk-patched
-[ "$st" = 1 ] || { echo "init_boot is not Magisk-patched (built with MAGISK=0?)"; exit 1; }
+[ "$st" = 1 ] || { echo "init_boot is not Magisk-patched — sign with MAGISK=1 for a debuggable build (off by default)"; exit 1; }
 ./magiskboot cpio ramdisk.cpio "mkdir 0750 overlay.d" "mkdir 0750 overlay.d/sbin" \
   "add 0644 overlay.d/debug.rc /in/debug.rc" "add 0644 overlay.d/sbin/adb_keys /in/adb_keys"
 ./magiskboot repack ib.img /out/init_boot-debug.img >/dev/null

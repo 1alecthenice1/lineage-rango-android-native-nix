@@ -1,0 +1,39 @@
+From e846d0d662980f75cc7908ce9ece8b7c0fcdc361 Mon Sep 17 00:00:00 2001
+From: 1alecthenice1 <188545014+1alecthenice1@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 05:37:01 +0000
+Subject: [PATCH] sepolicy: nix_app may connect to the Nix bridge
+ (priv_app_all)
+
+The Nix bridge (lineage-rango NixBridge, a persistent privileged system app ->
+priv_app_36, in the priv_app_all attribute) gives the Nix environment in
+Nix-on-Droid a few Android functions (clipboard, notifications, media index,
+open a URL or media file) over the abstract Unix socket
+@lineage.rango.nixbridge. The bridge answers only Nix-on-Droid's uid
+(SO_PEERCRED). The reverse of 0003. connectto is checked against the server's
+domain, so this reaches any privileged app's abstract socket; those check their
+peers like the bridge does. No neverallow covers nix_app -> priv_app_all
+unix_stream_socket connectto.
+---
+ private/nix_app.te | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/private/nix_app.te b/private/nix_app.te
+index 2d239b7..31a5c25 100644
+--- a/private/nix_app.te
++++ b/private/nix_app.te
+@@ -85,6 +85,12 @@ allow nix_app app_data_file:sock_file link;
+ # server itself accepts only its own uid or a priv_app peer (SO_PEERCRED/SO_PEERSEC).
+ allow priv_app_all nix_app:unix_stream_socket connectto;
+ 
++# The other direction: the Nix bridge (lineage-rango NixBridge, persistent priv-app →
++# priv_app_36, attribute priv_app_all) serves the abstract Unix socket
++# @lineage.rango.nixbridge for this app (clipboard, notifications, media index, open a
++# URL/media file; client `droid`). The bridge answers only Nix-on-Droid's uid.
++allow nix_app priv_app_all:unix_stream_socket connectto;
++
+ # Terminal ioctls: domain.te limits every domain to unpriv_tty_ioctls on ptys
+ # (TCGETS/TCSETS*); glibc >= 2.42 implements tcgetattr/tcsetattr with the termios2
+ # variants (TCGETS2 = 0x542a …) → native glibc bash had no prompt/line editing and
+-- 
+2.51.2
+

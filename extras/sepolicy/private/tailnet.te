@@ -1,0 +1,100 @@
+# Tailnet for every app (docs/tailnet.md, option C;
+# extras/tailnet). Three init services, each with only what it needs.
+
+# ── tailscaled: official Tailscale daemon, userspace networking (no TUN) ──
+type tailscaled, domain, coredomain;
+type tailscaled_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(tailscaled)
+net_domain(tailscaled)
+type tailscale_data_file, file_type, data_file_type, core_data_file_type;
+type tailscale_run_file, file_type, data_file_type, core_data_file_type;
+# node state (keys, prefs) in /data/misc/tailscale
+allow tailscaled tailscale_data_file:dir create_dir_perms;
+allow tailscaled tailscale_data_file:file create_file_perms;
+# LocalAPI socket in /data/misc/tailscale-run
+allow tailscaled tailscale_run_file:dir rw_dir_perms;
+allow tailscaled tailscale_run_file:sock_file create_file_perms;
+allow tailscaled self:unix_stream_socket create_stream_socket_perms;
+# WireGuard UDP (41641), SOCKS5 on 127.0.0.1:1055
+allow tailscaled self:udp_socket create_socket_perms;
+allow tailscaled self:tcp_socket create_stream_socket_perms;
+allow tailscaled port:udp_socket name_bind;
+allow tailscaled port:tcp_socket name_bind;
+allow tailscaled node:{ tcp_socket udp_socket } node_bind;
+# network monitor: interfaces, addresses, routes
+allow tailscaled self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_read nlmsg_readpriv };
+allow tailscaled proc_net:dir r_dir_perms;
+allow tailscaled proc_net:file r_file_perms;
+# /proc/stat (Go runtime / host info; build 18 denial, harmless but noisy)
+allow tailscaled proc_stat:file r_file_perms;
+# PATH lookups into the Nix mount, /tmp (shell's tmpfs): not needed, don't log them
+dontaudit tailscaled nix_mnt_file:dir search;
+# hostinfo probes the device model in sysfs — not needed
+dontaudit tailscaled sysfs:file read;
+dontaudit tailscaled shell_data_file:dir search;
+
+# ── tailnet_tun: tun2socks owning tailnet0 + the routes/rule (tailnet-routes) ──
+type tailnet_tun, domain, coredomain;
+type tailnet_tun_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(tailnet_tun)
+net_domain(tailnet_tun)
+allow tailnet_tun self:capability net_admin;
+allow tailnet_tun tun_device:chr_file rw_file_perms;
+# Android whitelists ioctls per command: without these, TUNSETIFF (0x54ca) was refused
+# in build 18 and tailnet0 never appeared. TUNSETIFF, TUNSETOFFLOAD, TUNGETIFF,
+# TUNSETVNETHDRSZ
+allowxperm tailnet_tun tun_device:chr_file ioctl { 0x54ca 0x54d0 0x54d2 0x54d8 };
+# interface MTU / flags on a socket (SIOCGIFFLAGS SIOCSIFFLAGS SIOCGIFMTU SIOCSIFMTU)
+allowxperm tailnet_tun self:udp_socket ioctl { 0x8913 0x8914 0x8921 0x8922 };
+# tun2socks (gVisor) sets the MTU (0x8921) and flags through an AF_UNIX datagram
+# socket, not UDP — build 19 restart loop: avc denied ioctl 0x8921 unix_dgram_socket
+allow tailnet_tun self:unix_dgram_socket { create ioctl };
+allowxperm tailnet_tun self:unix_dgram_socket ioctl { 0x8913 0x8914 0x8921 0x8922 };
+allow tailnet_tun self:tun_socket create;
+allow tailnet_tun self:udp_socket create_socket_perms;
+allow tailnet_tun self:tcp_socket create_stream_socket_perms;
+allow tailnet_tun port:tcp_socket name_connect;
+# ip link/addr/route/rule (tailnet-routes, run via /system/bin/sh + ip)
+allow tailnet_tun self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_read nlmsg_write nlmsg_readpriv };
+allow tailnet_tun shell_exec:file rx_file_perms;
+allow tailnet_tun toolbox_exec:file rx_file_perms;
+allow tailnet_tun system_file:file execute_no_trans;
+allow tailnet_tun tailnet_tun_exec:file execute_no_trans;
+allow tailnet_tun proc_net:dir r_dir_perms;
+allow tailnet_tun proc_net:file r_file_perms;
+
+# ── tailnet_login: one-shot `tailscale up --auth-key=file:…`, deletes the key ──
+type tailnet_login, domain, coredomain;
+type tailnet_login_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(tailnet_login)
+type tailnet_key_file, file_type, data_file_type, core_data_file_type;
+allow tailnet_login tailnet_key_file:dir rw_dir_perms;
+allow tailnet_login tailnet_key_file:file { r_file_perms unlink };
+allow tailnet_login shell_exec:file rx_file_perms;
+allow tailnet_login toolbox_exec:file rx_file_perms;
+allow tailnet_login system_file:file execute_no_trans;
+allow tailnet_login tailscale_run_file:dir search;
+allow tailnet_login tailscale_run_file:sock_file { getattr write };
+allow tailnet_login tailscaled:unix_stream_socket connectto;
+# the `tailscale` CLI (tailnet-prefs, build 21): same harmless lookups as tailscaled —
+# build 21 logged "denied read proc_stat" and "denied search nix_mnt_file" at each start
+allow tailnet_login proc_stat:file r_file_perms;
+dontaudit tailnet_login nix_mnt_file:dir search;
+
+# ── adb shell: put the one-time key in the drop box, read `tailscale status` ──
+allow shell tailnet_key_file:dir rw_dir_perms;
+allow shell tailnet_key_file:file create_file_perms;
+allow shell tailscale_run_file:dir search;
+allow shell tailscale_run_file:sock_file write;
+allow shell tailscaled:unix_stream_socket connectto;
+
+# ── on/off switch: sys.rango.tailnet (init starts/stops the services) ──
+# Set by adb (debug.rango.tailnet → init → this) and, from build 20, by the Tailnet tile
+# app (extras/TailnetSwitch), which runs as system_app: the base policy forbids every
+# privileged app to set properties (neverallow priv_app_all property_type set — build
+# 19's first attempt failed on it), system_app may. No app gets the LocalAPI or the key.
+system_internal_prop(rango_tailnet_prop)
+set_prop(system_app, rango_tailnet_prop)
+set_prop(shell, rango_tailnet_prop)
+
+# No app may reach tailscaled or the key: nothing else is allowed above.

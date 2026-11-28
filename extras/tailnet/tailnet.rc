@@ -1,0 +1,76 @@
+# Tailnet for every app (docs/tailnet.md, option C):
+# official tailscaled in userspace mode (no TUN; plain sockets follow Android's own
+# routing) + tun2socks owning tailnet0, routed for the tailnet ranges ahead of the VPN.
+# OFF by default: the Tailnet quick-settings tile + its auto-start rules (build 20,
+# extras/TailnetSwitch) or adb shell setprop sys.rango.tailnet 1 — not persistent.
+# Login once: steps/tailnet-login.sh on the build host.
+
+on post-fs-data
+    mkdir /data/misc/tailscale 0700 system system
+    mkdir /data/misc/tailscale/logs 0700 system system
+    # the LocalAPI socket: tailscaled + the login service; adb shell may read status
+    mkdir /data/misc/tailscale-run 0750 system shell
+    # drop box for the one-time auth key (written by adb shell, read once by tailnet-login)
+    mkdir /data/misc/tailnet-key 0770 system shell
+
+service tailscaled /system_ext/bin/tailscaled --tun=userspace-networking --socks5-server=127.0.0.1:1055 --statedir=/data/misc/tailscale --socket=/data/misc/tailscale-run/tailscaled.sock --port=41641
+    class main
+    user system
+    group system inet
+    # tailscaled's log state: TS_LOGS_DIR, else /var/lib/tailscale, $HOME, /tmp — none
+    # usable here (build 18: "no safe place" → restart loop; /tmp = shell's tmpfs)
+    setenv TS_LOGS_DIR /data/misc/tailscale/logs
+    # stdout/stderr into the kernel log (dmesg / logcat -b kernel); init drops them otherwise
+    stdio_to_kmsg
+    disabled
+
+service tailnet-tun /system_ext/bin/tun2socks --device tun://tailnet0 --proxy socks5://127.0.0.1:1055 --tun-post-up "/system_ext/bin/tailnet-routes up" --loglevel warning
+    class main
+    user system
+    group system vpn inet
+    capabilities NET_ADMIN
+    stdio_to_kmsg
+    disabled
+
+service tailnet-login /system_ext/bin/tailnet-login
+    user system
+    group system shell
+    oneshot
+    stdio_to_kmsg
+    disabled
+
+# shields up at every start (tailnet-login.sh: peers reached the phone's localhost)
+service tailnet-prefs /system_ext/bin/tailnet-login prefs
+    user system
+    group system shell
+    oneshot
+    stdio_to_kmsg
+    disabled
+
+service tailnet-down /system_ext/bin/tailnet-routes down
+    user system
+    group system
+    capabilities NET_ADMIN
+    oneshot
+    disabled
+
+# switch: the Tailnet tile (TailnetSwitch, build 20), or adb shell setprop
+# sys.rango.tailnet 1|0 (debug.rango.tailnet still works from adb). Neither survives a reboot.
+on property:sys.rango.tailnet=1
+    start tailscaled
+    start tailnet-tun
+    start tailnet-prefs
+
+on property:sys.rango.tailnet=0
+    stop tailnet-tun
+    stop tailscaled
+    start tailnet-down
+
+on property:debug.rango.tailnet=1
+    setprop sys.rango.tailnet 1
+
+on property:debug.rango.tailnet=0
+    setprop sys.rango.tailnet 0
+
+on property:debug.rango.tailnet.login=1
+    start tailnet-login

@@ -16,12 +16,24 @@ android_app {
     optimize: {
         enabled: false,
     },
-    required: ["privapp-permissions-lineage.rango.artfeed.xml"],
+    required: [
+        "privapp-permissions-lineage.rango.artfeed.xml",
+        "default-permissions-lineage.rango.artfeed.xml",
+    ],
 }
 
 prebuilt_etc {
     name: "privapp-permissions-lineage.rango.artfeed.xml",
     src: "privapp-permissions-lineage.rango.artfeed.xml",
     sub_dir: "permissions",
+    system_ext_specific: true,
+}
+
+// Nix-on-Droid's RUN_COMMAND (a runtime permission of another app) granted to the feed by
+// the default-grant policy (first boot and each OTA), so search can start the NPU server
+prebuilt_etc {
+    name: "default-permissions-lineage.rango.artfeed.xml",
+    src: "default-permissions-lineage.rango.artfeed.xml",
+    sub_dir: "default-permissions",
     system_ext_specific: true,
 }

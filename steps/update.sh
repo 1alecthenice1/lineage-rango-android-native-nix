@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install a newer signed build on the (locked) phone — no update server, no wipe.
 # Only OTAs signed with our release key are accepted; the OTA already contains the
-# init_boot sign.sh produced (Magisk-patched unless MAGISK=0).
+# init_boot sign.sh produced (Magisk-patched only if signed with MAGISK=1).
 #   ./steps/update.sh <signed dir>            sideload from recovery (adb sideload)
 #   ./steps/update.sh local <signed dir>      copy the OTA to the phone's Download
 #                                             folder for Settings → System → Updater
@@ -60,6 +60,20 @@ verify() {
   [ "$got" = "$want" ] || fail "booted vbmeta $got ≠ this build's $want (update not installed, or the phone fell back to the old slot)"
   ok "the phone runs this build (vbmeta $want)"
 }
+run_command_audit() {   # who may run commands inside Nix-on-Droid (SSH keys, sops) — only the art feed should
+  local holders bad=0 p
+  holders=$(adb shell dumpsys package packages | tr -d '\r' | awk '/^  Package \[/{p=substr($2,2,length($2)-2)} /com\.termux\.nix\.permission\.RUN_COMMAND: granted=true/{print p}' | sort -u)
+  for p in $holders; do
+    case "$p" in
+      lineage.rango.artfeed) ok "RUN_COMMAND: $p (expected)" ;;
+      lineage.rango.nixbridge) ok "RUN_COMMAND: $p (expected, build 18+: Share → Nix-on-Droid runs nix-inbox)" ;;
+      lineage.rango.artfeed.dev) echo "note: RUN_COMMAND granted to the dev copy $p (fine while testing; adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND)" ;;
+      *) echo "✗ RUN_COMMAND granted to $p — it can run commands in Nix-on-Droid. Revoke: adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND"; bad=1 ;;
+    esac
+  done
+  [ -n "$holders" ] || echo "note: no app holds RUN_COMMAND (Nix-on-Droid installed after the OTA? adb shell pm grant lineage.rango.artfeed com.termux.nix.permission.RUN_COMMAND)"
+  return $bad
+}
 newer() {   # the OTA must not be older than what runs (Updater + recovery refuse older)
   local cur new
   cur=$(prop ro.build.date.utc)
@@ -73,7 +87,8 @@ case "$mode" in
 verify)
   phone
   [ "$(prop sys.boot_completed)" = 1 ] || fail "phone still booting"
-  verify ;;
+  verify
+  run_command_audit || fail "unexpected RUN_COMMAND holder (see above)" ;;
 local)
   (cd "$d" && sha256sum --quiet -c SHA256SUMS) || fail "checksums"
   phone; newer; check_usb
@@ -90,7 +105,7 @@ local)
   ok "on the phone, checksum matches ($h_pc)"
   cat <<EOF
 On the phone: Settings → System → Updater → ⋮ (top right) → Local update → Download →
-$(basename "$ota") → confirm. It installs in the background into the other slot;
+$(basename "$dst") → confirm. It installs in the background into the other slot;
 when it asks, reboot. Then: $0 verify $d
 Afterwards delete the copy: adb shell rm '$dst'
 EOF

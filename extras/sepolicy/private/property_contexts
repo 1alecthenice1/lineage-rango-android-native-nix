@@ -1,1 +1,4 @@
 ro.nix.package    u:object_r:nix_config_prop:s0 exact string
+# tailnet on/off (extras/tailnet, build 19): set by the Nix bridge's quick-settings tile
+# or adb; not persistent — the tailnet is off again after every reboot
+sys.rango.tailnet  u:object_r:rango_tailnet_prop:s0 exact bool

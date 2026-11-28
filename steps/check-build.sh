@@ -44,11 +44,20 @@ r("SYSTEM/etc/resolv.conf" in names, "/etc/resolv.conf in the image")
 print("== build 11+: nix_app domain")
 r("(type nix_app)" in cil, "sepolicy: nix_app type exists")
 r("(allow nix_app app_data_file (file (link)))" in cil, "sepolicy: nix_app may hard-link its own files")
+r("(allow nix_app app_data_file (sock_file (link)))" in cil, "sepolicy (build 14+): nix_app may hard-link sockets (ssh ControlMaster)")
+r("(allow priv_app_all nix_app (unix_stream_socket (connectto)))" in cil,
+  "sepolicy (build 15+): the art feed (priv_app_all) may connect to nix_app's embedding server")
 # app ptys are untrusted_app_all_devpts (create_pty), NOT devpts — build 10's rule on
 # devpts never applied (2026-11-16: bash stayed non-interactive)
 r(re.search(r"\(allowx nix_app untrusted_app_all_devpts \(ioctl chr_file \(\(range 0x542a 0x542d\)\)\)\)", cil) is not None, "sepolicy: nix_app gets TCGETS2..TCSETSF2 on its ptys (untrusted_app_all_devpts)")
 r("(allowx untrusted_app_all devpts" not in cil, "sepolicy: build 10's ineffective devpts rule is gone")
-r(re.search(r"^user=_app seinfo=nix_app name=com\.termux\.nix domain=nix_app type=app_data_file levelFrom=all", seapp, re.M) is not None, "seapp_contexts: nix_app entry")
+r(re.search(r"^user=_app seinfo=nix_app name=com\.termux\.nix domain=nix_app type=app_data_file levelFrom=", seapp, re.M) is not None, "seapp_contexts: nix_app entry")
+# build 17+: MLS connectto needs equal levels (l1 eq l2) — nix_app must get the same
+# levelFrom as the privileged apps it talks to (Nix bridge, art feed)
+def lvl(dom):
+    m = re.search(r"^user=_app\b[^\n]*\bdomain=" + dom + r"\b[^\n]*\blevelFrom=(\w+)", seapp, re.M)
+    return m.group(1) if m else None
+r(lvl("nix_app") is not None and lvl("nix_app") == lvl("priv_app_36"), f"seapp_contexts (build 17+): nix_app level = privileged apps' level (MLS connectto; nix_app {lvl('nix_app')}, priv_app_36 {lvl('priv_app_36')})")
 body = "".join(l for l in open(pem).read().splitlines() if l and not l.startswith("-----"))
 cert = base64.b64decode(body).hex()
 hit = [n for n, x in macp.items() if cert in x and 'seinfo value="nix_app"' in x]
@@ -76,6 +85,88 @@ r("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk" in names, "ArtFeed.apk in system_ext
 r("SYSTEM_EXT/etc/permissions/privapp-permissions-lineage.rango.artfeed.xml" in names, "ArtFeed privapp-permissions xml (a user build won't boot without it)")
 if "SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk" in names:
     r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "com.google.android.libraries.launcherclient.ILauncherOverlay"), "ArtFeed: overlay service compiled in")
+    r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "lineage.rango.tpu-embed"), "ArtFeed (build 15+): search client (EmbedClient) compiled in")
+    r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "com.termux.nix.RUN_COMMAND"), "ArtFeed (build 15+): starts the NPU server via Nix-on-Droid (NixStarter)")
+    r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/ShareActivity;"), "ArtFeed (build 15+): share-a-photo search (ShareActivity)")
+    r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/DailyWallpaper;"), "ArtFeed (build 15+): daily art wallpaper job")
+    if dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/SkyWallpaper;"):
+        r(True, "ArtFeed (build 19+): Sky live wallpaper compiled in")
+    else:
+        print("note  ArtFeed: no Sky live wallpaper in this build (build 19+)")
+r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.artfeed.xml" in names,
+  "ArtFeed (build 15+): Nix-on-Droid RUN_COMMAND pre-granted (default-permissions xml)")
+print("== build 16+: Nix bridge (clipboard, notifications, media index for Nix-on-Droid)")
+nb = "SYSTEM_EXT/priv-app/NixBridge/NixBridge.apk"
+r(nb in names, "NixBridge.apk in system_ext/priv-app")
+r("SYSTEM_EXT/etc/permissions/privapp-permissions-lineage.rango.nixbridge.xml" in names, "NixBridge privapp-permissions xml (a user build won't boot without it)")
+r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.nixbridge.xml" in names, "NixBridge notifications + media read pre-granted (default-permissions xml)")
+if nb in names:
+    r(dex_has(nb, "lineage.rango.nixbridge"), "NixBridge: server (socket name) compiled in")
+    r(dex_has(nb, "Llineage/rango/nixbridge/ShareProvider;"), "NixBridge: share provider (droid share) compiled in")
+    # build 17: status / record / usb / Share → Nix-on-Droid (inbox), photo search, keys, NFC
+    if dex_has(nb, "Llineage/rango/nixbridge/Device;"):
+        for cls, what in (("Device", "status (battery/thermal/network)"), ("Mic", "record (microphone)"),
+                          ("Usb", "usb_list / usb_open (fd passing)"), ("Inbox", "inbox (shares into Nix)"),
+                          ("ShareReceiver", "Share → Nix-on-Droid target"),
+                          ("SearchActivity", "Photo search screen (launcher icon)"),
+                          ("NightlyJob", "overnight job (charging + idle → nix-nightly)"),
+                          ("Keys", "hardware key in the security chip (key_create/pub/sign)"),
+                          ("ConfirmActivity", "fingerprint confirmation for key signatures"),
+                          ("Nfc", "YubiKey PIV over NFC (allowlisted APDUs)"),
+                          ("NfcActivity", "'hold the YubiKey to the phone' screen")):
+            r(dex_has(nb, f"Llineage/rango/nixbridge/{cls};"), f"NixBridge (build 17+): {what} compiled in")
+        # build 18: skylog / rfscan (roadmap step 6)
+        if dex_has(nb, "Llineage/rango/nixbridge/Sense;"):
+            for cls, what in (("Sense", "skylog sensing (GNSS/AGC/magnetometer, no position)"),
+                              ("SkylogJob", "skylog 15-min sampler"), ("RfScan", "rfscan (Wi-Fi, BLE, classic, P2P, cells)")):
+                r(dex_has(nb, f"Llineage/rango/nixbridge/{cls};"), f"NixBridge (build 18+): {what} compiled in")
+        else:
+            print("note  NixBridge: no skylog/rfscan in this build (build 18+)")
+        # build 19: quick-settings tiles
+        if dex_has(nb, "Llineage/rango/nixbridge/Tiles;"):
+            for cls, what in (("Tiles$Rfscan", "rfscan tile"), ("Tiles$Skylog", "skylog tile")):
+                r(dex_has(nb, f"Llineage/rango/nixbridge/{cls};"), f"NixBridge (build 19+): {what} compiled in")
+            r("(allow shell rango_tailnet_prop (property_service (set)))" in cil,
+              "sepolicy (build 19+): adb may switch the tailnet (sys.rango.tailnet)")
+        else:
+            print("note  NixBridge: no quick-settings tiles in this build (build 19+)")
+        dp = read("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.nixbridge.xml")
+        r("com.termux.nix.permission.RUN_COMMAND" in dp, "NixBridge (build 17+): RUN_COMMAND pre-granted (starts nix-inbox)")
+        r("RECORD_AUDIO" not in dp and "ACCESS_FINE_LOCATION" not in dp, "NixBridge (build 17+): microphone + location NOT pre-granted (user allows them on first use)")
+    else:
+        print("note  NixBridge: no build-18 ops in this build (status/record/usb/inbox checks skipped)")
+r("(allow nix_app priv_app_all (unix_stream_socket (connectto)))" in cil, "sepolicy: nix_app may connect to the Nix bridge (priv_app_all)")
+# build 20: Tailnet tile + auto-start (system user) and the tun2socks MTU fix
+ts = "SYSTEM_EXT/priv-app/TailnetSwitch/TailnetSwitch.apk"
+if ts in names:
+    r(dex_has(ts, "Llineage/rango/tailnet/TailnetTile;") and dex_has(ts, "Llineage/rango/tailnet/NetworkReceiver;"),
+      "TailnetSwitch (build 20+): tile + network receiver compiled in")
+    r("(allow system_app rango_tailnet_prop (property_service (set)))" in cil,
+      "sepolicy (build 20+): the Tailnet tile (system_app) may switch the tailnet")
+    r(re.search(r"\(allowx tailnet_tun self \(ioctl unix_dgram_socket", cil) is not None,
+      "sepolicy (build 20+): tun2socks may set tailnet0's MTU/flags (unix_dgram_socket ioctls)")
+else:
+    print("note  no TailnetSwitch in this build (build 20+)")
+# build 21: shields up at every tailnet start (peers reached the phone's localhost)
+rc = "SYSTEM_EXT/etc/init/tailnet.rc"
+if rc in names and "service tailnet-prefs" in read(rc):
+    r("start tailnet-prefs" in read(rc), "tailnet (build 21+): shields up at every start (tailnet-prefs)")
+    r("(allow tailnet_login tailscale_run_file (sock_file (getattr write)))" in cil
+      or re.search(r"\(allow tailnet_login tailscale_run_file \(sock_file \([^)]*getattr", cil) is not None,
+      "sepolicy (build 21+): tailnet-prefs may wait for tailscaled's socket")
+else:
+    print("note  no tailnet-prefs in this build (build 21+)")
+# build 22: quiet log — the tailscale CLI's harmless lookups, Python's isatty (TCGETS2)
+if re.search(r"\(allow tailnet_login proc_stat \(file", cil):
+    r(re.search(r"\(dontaudit tailnet_login nix_mnt_file \(dir \([^)]*search", cil) is not None,
+      "sepolicy (build 22+): tailnet-prefs' lookups (proc_stat allowed, /nix search not logged)")
+    r(re.search(r"\(dontaudit nix_app app_data_file \(file \([^)]*ioctl", cil) is not None
+      and re.search(r"\(dontauditx nix_app app_data_file \(ioctl file", cil) is not None,
+      "sepolicy (build 22+): Python's isatty on files not logged (nothing new allowed)")
+    r(re.search(r"\(dontaudit webview_zygote nix_config_prop", cil) is not None,
+      "sepolicy (build 22+): webview_zygote's ro.nix.package lookup not logged")
+else:
+    print("note  no build-22 quiet-log rules in this build")
 l3 = "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk"
 if l3 in names:
     r(dex_has(l3, "lineage.rango.artfeed"), "Launcher3: points the -1 page at the art feed (patch)")

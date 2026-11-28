@@ -1,5 +1,7 @@
 package lineage.rango.artfeed;
 
+import android.text.Html;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -25,11 +27,16 @@ final class Artwork {
     Artwork(String key, String title, String artist, String date, String origin,
             String medium, String museum, String imageUrl, String pageUrl, String rights) {
         this.key = key;
+        title = plain(title);
+        if (title.length() > 200) {   // some records put a whole description in the title
+            int cut = title.lastIndexOf(' ', 197);
+            title = title.substring(0, cut > 100 ? cut : 197) + "…";
+        }
         this.title = title.isEmpty() ? "Untitled" : title;
-        this.artist = artist;
-        this.date = date;
-        this.origin = origin;
-        this.medium = medium;
+        this.artist = plain(artist);
+        this.date = plain(date);
+        this.origin = plain(origin);
+        this.medium = plain(medium);
         this.museum = museum;
         this.imageUrl = imageUrl;
         this.pageUrl = pageUrl;
@@ -63,9 +70,25 @@ final class Artwork {
         return c > 0 ? key.substring(0, c) : key;
     }
 
+    /** Where the link goes, for "Open on …": the credit line's first part. */
+    String site() {
+        int dot = museum.indexOf(" · ");
+        return dot > 0 ? museum.substring(0, dot) : museum.isEmpty() ? "the source's site" : museum;
+    }
+
     /** "artist · date" (whatever is known) */
     String byline() {
         return join(" · ", artist, date);
+    }
+
+    /**
+     * Museum text as plain text: some titles carry markup ("Sword Guard (<i>Tsuba</i>)")
+     * or entities ("&amp;"). Plain strings pass through untouched.
+     */
+    static String plain(String s) {
+        if (s == null) return "";
+        if (s.indexOf('<') < 0 && s.indexOf('&') < 0) return s.trim();
+        return Html.fromHtml(s, Html.FROM_HTML_MODE_LEGACY).toString().trim();
     }
 
     static String join(String sep, String... parts) {

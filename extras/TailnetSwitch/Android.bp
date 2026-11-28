@@ -1,0 +1,20 @@
+// Tailnet switch (build 20): quick-settings tile + auto-start rules for the tailnet
+// system service (extras/tailnet). Runs as the system user (platform certificate +
+// sharedUserId android.uid.system, like Settings) because only system_app — not a
+// privileged app — may set sys.rango.tailnet (sepolicy tailnet.te). It sets that one
+// property; init does the rest.
+android_app {
+    name: "TailnetSwitch",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    resource_dirs: ["res"],
+    sdk_version: "current",
+    min_sdk_version: "34",
+    target_sdk_version: "36",
+    certificate: "platform",
+    privileged: true,
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+}

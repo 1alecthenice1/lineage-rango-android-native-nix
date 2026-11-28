@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tailnet switch (build 20): the quick-settings tile and auto-start for the tailnet
+     system service (extras/tailnet, docs/tailnet.md). It only sets sys.rango.tailnet;
+     init starts/stops tailscaled + tun2socks. Runs as the system user (platform key,
+     like Settings): Android forbids every privileged app to set properties
+     (neverallow priv_app_all property_type set), system_app may (sepolicy tailnet.te).
+     No access to tailscaled's LocalAPI or the login key. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lineage.rango.tailnet"
+    android:sharedUserId="android.uid.system">
+
+    <application
+        android:label="Tailnet"
+        android:icon="@drawable/ic_tile_tailnet"
+        android:allowBackup="false">
+
+        <service
+            android:name=".TailnetTile"
+            android:label="Tailnet"
+            android:icon="@drawable/ic_tile_tailnet"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+
+        <!-- long-press on the tile: when to switch on by itself -->
+        <activity
+            android:name=".SettingsActivity"
+            android:label="Tailnet auto-start"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
+        <!-- boot + network changes (registered with a PendingIntent, so no service runs) -->
+        <receiver android:name=".NetworkReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="lineage.rango.tailnet.NETWORK" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

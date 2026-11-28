@@ -15,8 +15,14 @@
     <!-- privileged (privapp-permissions-lineage.rango.artfeed.xml): "open in browser"
          from the overlay window, which Android otherwise treats as a background start -->
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    <!-- search: ask Nix-on-Droid to start its NPU embedding server (NixStarter); a runtime
+         permission of Nix-on-Droid, pre-granted by default-permissions-lineage.rango.artfeed.xml -->
+    <uses-permission android:name="com.termux.nix.permission.RUN_COMMAND" />
+    <!-- the daily wallpaper job is persisted across reboots (JobInfo.setPersisted needs it) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the home app that may bind the overlay (OverlayService checks the caller) -->
     <queries>
+        <package android:name="com.termux.nix" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
@@ -45,5 +51,35 @@
             android:name=".PreviewActivity"
             android:exported="true"
             android:label="@string/app_name" />
+
+        <!-- "Find art like this": share a photo to the feed -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Find art like this"
+            android:windowSoftInputMode="adjustResize|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- daily art wallpaper (⋯ menu in the feed) -->
+        <!-- "Sky" live wallpaper (SkyWallpaper.java, build 19): Wallpapers → Live wallpapers -->
+        <service
+            android:name=".SkyWallpaper"
+            android:label="@string/sky_name"
+            android:permission="android.permission.BIND_WALLPAPER"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data android:name="android.service.wallpaper" android:resource="@xml/sky_wallpaper" />
+        </service>
+        <service
+            android:name=".DailyWallpaper"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
     </application>
 </manifest>

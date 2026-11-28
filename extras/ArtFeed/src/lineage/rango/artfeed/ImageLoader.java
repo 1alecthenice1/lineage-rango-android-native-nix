@@ -19,7 +19,8 @@ import java.util.concurrent.Executors;
  */
 final class ImageLoader {
     /** Told about every finished download (FeedStore: source health, drop dead cards). */
-    interface Result { void onImage(String url, boolean ok); }
+    /** data = the downloaded image (for the search index), null on failure */
+    interface Result { void onImage(String url, boolean ok, byte[] data); }
 
     private static ImageLoader instance;
     private static ConnectivityManager net;
@@ -35,13 +36,33 @@ final class ImageLoader {
      * the IIIF / width parameters our sources use, 800–1024 → 600 px. The cache and
      * the result callback still use the original URL.
      */
+    /** True on mobile data / a network marked metered. */
+    static boolean onMeteredNetwork() {
+        ConnectivityManager cm = net;
+        return cm != null && cm.isActiveNetworkMetered();
+    }
+
+    /** True on mobile data / a network marked metered. */
+    static boolean metered() {
+        ConnectivityManager cm = net;
+        return cm != null && cm.isActiveNetworkMetered();
+    }
+
     static String forNetwork(String url) {
         ConnectivityManager cm = net;
         if (cm == null || !cm.isActiveNetworkMetered()) return url;
+        return metered(url);
+    }
+
+    /** The smaller rendition for metered networks (same URL if the source has none). */
+    static String metered(String url) {
         return url.replace("/full/843,/", "/full/600,/")
                 .replace("/full/800,/", "/full/600,/")
                 .replace("/full/!800,800/", "/full/!600,600/")
-                .replace("?width=800", "?width=600");
+                .replace("?width=800", "?width=600")
+                .replace("&max=800", "&max=600")      // Smithsonian ids.si.edu
+                .replace("/960px-", "/500px-")        // Wikimedia Commons (fixed widths)
+                .replace("/large.", "/medium.");      // iNaturalist 1024 → 500 px
     }
 
     static synchronized ImageLoader get() {
@@ -70,8 +91,10 @@ final class ImageLoader {
         view.setImageDrawable(null);
         pool.execute(() -> {
             Bitmap b = null;
+            byte[] kept = null;
             try {
                 byte[] data = Sources.get(forNetwork(url));
+                kept = data;
                 BitmapFactory.Options o = new BitmapFactory.Options();
                 o.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(data, 0, data.length, o);
@@ -84,9 +107,10 @@ final class ImageLoader {
                 // reported below; FeedStore drops the card
             }
             Bitmap fb = b;
+            byte[] keptBytes = kept;
             main.post(() -> {
                 Result r = result;
-                if (r != null) r.onImage(url, fb != null);
+                if (r != null) r.onImage(url, fb != null, fb != null ? keptBytes : null);
                 if (fb == null) return;
                 cache.put(url, fb);
                 if (url.equals(view.getTag())) view.setImageBitmap(fb);

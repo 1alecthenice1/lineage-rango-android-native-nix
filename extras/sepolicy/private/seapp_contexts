@@ -1,4 +1,11 @@
 # nix_app (domain defined in patches/system/sepolicy): only com.termux.nix signed
-# with the key pinned in mac_permissions.xml (seinfo=nix_app). levelFrom=all like
-# untrusted_app_27 for targetSdk 28 (Nix-on-Droid), so its data keeps its labels.
-user=_app seinfo=nix_app name=com.termux.nix domain=nix_app type=app_data_file levelFrom=all
+# with the key pinned in mac_permissions.xml (seinfo=nix_app).
+# levelFrom=user (build 17+, was all): our privileged apps (Nix bridge, art feed) run at
+# levelFrom=user (s0:c512,c768) and AOSP's MLS rule for unix_stream_socket connectto
+# needs l1 eq l2 (or an mlstrustedsubject end), so with levelFrom=all
+# (s0:cX,cY,c512,c768) droid → bridge got EACCES and the art feed → tpu-embed server was
+# refused too, despite the type rules (0003/0004). Trade-off: no per-app MLS categories
+# for Nix-on-Droid; DAC (uid, 0700) and the nix_app type still separate it from other
+# apps, as for every app targeting < 28. Existing data is relabelled once by installd's
+# restorecon_app_data_lazy at the first boot of the new build.
+user=_app seinfo=nix_app name=com.termux.nix domain=nix_app type=app_data_file levelFrom=user

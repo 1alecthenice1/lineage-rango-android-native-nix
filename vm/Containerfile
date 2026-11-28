@@ -7,10 +7,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Packages from a dated Ubuntu archive snapshot (snapshot.ubuntu.com) → the same
 # versions every time. Only ca-certificates (needed for the HTTPS snapshot
 # service) comes from the live mirror. Bump deliberately.
+# APT_SNAPSHOT= (empty, `APT_SNAPSHOT= ./steps/build.sh`): live mirror instead — for
+# days when snapshot.ubuntu.com crawls (2026-11-25: ~10 KB/s, build 17's setup stalled).
 ARG APT_SNAPSHOT=20261113T000000Z
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates \
- && apt-get update --snapshot "$APT_SNAPSHOT" \
- && apt-get install --snapshot "$APT_SNAPSHOT" -y --no-install-recommends \
+ && snap=${APT_SNAPSHOT:+--snapshot $APT_SNAPSHOT} \
+ && apt-get update $snap \
+ && apt-get install $snap -y --no-install-recommends \
       # LineageOS wiki package list (lineage_wiki device_build_before_init.md)
       bc bison build-essential ccache curl erofs-utils flex g++-multilib gcc-multilib \
       git git-lfs gnupg gperf imagemagick kmod protobuf-compiler python3-protobuf \

@@ -1,0 +1,33 @@
+From d7592804d35d0cc724bb005e7d876d5eaa594cca Mon Sep 17 00:00:00 2001
+From: 1alecthenice1 <188545014+1alecthenice1@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 22:22:28 +0000
+Subject: [PATCH] sepolicy: nix_app may hard-link sockets in its own data
+ (OpenSSH ControlMaster)
+
+OpenSSH binds the ControlMaster mux socket under a temporary name and link()s
+it to the ControlPath; nix_app could link only regular files, so ssh failed
+with "muxserver_listen: link mux listener ... Permission denied" (fatal).
+Same scope as the file rule: app_data_file only (MLS keeps it to this app).
+---
+ private/nix_app.te | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/private/nix_app.te b/private/nix_app.te
+index a741190..d5491da 100644
+--- a/private/nix_app.te
++++ b/private/nix_app.te
+@@ -72,6 +72,11 @@ allow nix_app ashmem_libcutils_device:chr_file open;
+ 
+ # Hard links within the app's own data (MLS categories keep it to this app's files).
+ allow nix_app app_data_file:file link;
++# … and sockets: OpenSSH's connection sharing (ControlMaster) binds its mux socket
++# under a temporary name and hard-links it into place — without this, ssh fails
++# "muxserver_listen: link mux listener … Permission denied" (lineage-rango build 13,
++# 2026-11-22). Same scope as above: the app's own data only.
++allow nix_app app_data_file:sock_file link;
+ 
+ # Terminal ioctls: domain.te limits every domain to unpriv_tty_ioctls on ptys
+ # (TCGETS/TCSETS*); glibc >= 2.42 implements tcgetattr/tcsetattr with the termios2
+-- 
+2.51.2
+

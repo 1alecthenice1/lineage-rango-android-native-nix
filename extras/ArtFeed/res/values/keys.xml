@@ -4,4 +4,6 @@
     <string name="europeana_key" translatable="false"></string>
     <!-- Harvard Art Museums API key (free, from the museums' API page). Empty = off. -->
     <string name="harvard_key" translatable="false"></string>
+    <!-- Smithsonian Open Access API key (free, from api.data.gov). Empty = off. -->
+    <string name="smithsonian_key" translatable="false"></string>
 </resources>

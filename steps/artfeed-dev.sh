@@ -10,7 +10,14 @@
 # lineage.rango.artfeed.dev, next to the system ArtFeed (build 12+), so it never
 # collides with it; the launcher keeps binding the system one, the test activity
 # binds the dev copy. Remove it with `adb uninstall lineage.rango.artfeed.dev`.
+# ./steps/artfeed-dev.sh build: compile only, no phone needed.
+# ./steps/artfeed-dev.sh selftest [rounds]: build + install, then run every source
+# directly (SelfTest.java): per source a SUMMARY line (lists, images incl. the metered
+# variant, card text checks, timings, error kinds), ISSUE lines, and card renderings
+# pulled to ~/.cache/artfeed-dev/selftest/<source>.png. Run it before each build.
 set -euo pipefail
+mode=${1:-install}; rounds=${2:-2}
+case "$mode" in install|build|selftest) ;; *) echo "usage: $0 [install | build | selftest [rounds]]"; exit 2 ;; esac
 ok()   { printf '\033[32m✓ %s\033[0m\n' "$*"; }
 fail() { printf '\033[31m✗ %s\033[0m\n' "$*"; exit 1; }
 cd "$(dirname "$0")/.."
@@ -50,6 +57,30 @@ ks=$out/debug.keystore
 ok "signed: $out/ArtFeed-dev.apk ($(du -h "$out/ArtFeed-dev.apk" | cut -f1))"
 [ "${1:-}" = build ] && exit 0
 
+[ "$mode" = build ] && exit 0   # compile only (steps/prebuild-check.sh)
 adb get-state >/dev/null 2>&1 || fail "phone not connected over adb"
 adb install -r "$out/ArtFeed-dev.apk" >/dev/null && ok "installed"
-adb shell am start -n $dev/lineage.rango.artfeed.PreviewActivity >/dev/null && ok "overlay test started on the phone"
+if [ "$mode" = install ]; then
+  adb shell am start -n $dev/lineage.rango.artfeed.PreviewActivity >/dev/null && ok "overlay test started on the phone"
+  exit 0
+fi
+
+adb shell am force-stop $dev
+adb logcat -c
+adb shell am start -n $dev/lineage.rango.artfeed.PreviewActivity --ez selftest true --ei rounds "$rounds" >/dev/null
+echo "self-test running ($rounds rounds per source; a few minutes)…"
+log=$out/selftest.log
+for _ in $(seq 1 240); do
+  sleep 5
+  adb logcat -d -v raw -s ArtFeedTest:* > "$log" 2>/dev/null || true
+  grep -q '^DONE' "$log" && break
+done
+grep -q '^DONE' "$log" || fail "no DONE after 20 min (partial log: $log)"
+echo
+grep '^ISSUE' "$log" | sed 's/^ISSUE /  ! /' || true
+echo
+grep '^SUMMARY' "$log" | sed -E 's/^SUMMARY //' | sort | column -t
+echo; grep '^SEARCH' "$log" | sed 's/^SEARCH /  search: /' || true
+rm -rf "$out/selftest"; mkdir -p "$out/selftest"
+adb pull /sdcard/Android/data/$dev/files/selftest/. "$out/selftest/" >/dev/null && ok "card renderings: $out/selftest/"
+ok "full log: $log"

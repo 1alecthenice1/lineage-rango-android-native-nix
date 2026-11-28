@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Art feed</string>
+    <string name="sky_name">Sky</string>
+    <string name="sky_description">The boot logo\'s flow lines, drifting with the time of day and the geomagnetic field (NOAA Kp)</string>
 </resources>

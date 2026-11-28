@@ -1,0 +1,45 @@
+// Tailnet for every app (docs/tailnet.md): the official
+// static Tailscale arm64 build + tun2socks, fetched and sha256-checked into bin/ by
+// steps/tailnet-fetch.sh (not committed, ~84 MB), installed to system_ext/bin.
+cc_prebuilt_binary {
+    name: "rango_tailscaled",
+    stem: "tailscaled",
+    srcs: ["bin/tailscaled"],
+    compile_multilib: "first",
+    system_ext_specific: true,
+    strip: { none: true },
+    check_elf_files: false,
+    init_rc: ["tailnet.rc"],
+}
+
+cc_prebuilt_binary {
+    name: "rango_tailscale",
+    stem: "tailscale",
+    srcs: ["bin/tailscale"],
+    compile_multilib: "first",
+    system_ext_specific: true,
+    strip: { none: true },
+    check_elf_files: false,
+}
+
+cc_prebuilt_binary {
+    name: "rango_tun2socks",
+    stem: "tun2socks",
+    srcs: ["bin/tun2socks"],
+    compile_multilib: "first",
+    system_ext_specific: true,
+    strip: { none: true },
+    check_elf_files: false,
+}
+
+sh_binary {
+    name: "tailnet-routes",
+    src: "tailnet-routes.sh",
+    system_ext_specific: true,
+}
+
+sh_binary {
+    name: "tailnet-login",
+    src: "tailnet-login.sh",
+    system_ext_specific: true,
+}

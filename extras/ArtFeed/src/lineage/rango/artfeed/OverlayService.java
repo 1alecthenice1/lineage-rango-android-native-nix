@@ -35,10 +35,10 @@ public class OverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         // before anything touches FeedStore (its Sources read the key once)
-        Sources.europeanaKey = getString(R.string.europeana_key).trim();
-        Sources.harvardKey = getString(R.string.harvard_key).trim();
+        Sources.loadKeys(this);
         FeedStore.init(this);
         ImageLoader.init(this);
+        DailyWallpaper.ensure(this);
         try {
             if (HttpResponseCache.getInstalled() == null) {
                 HttpResponseCache.install(new File(getCacheDir(), "http"), 64L * 1024 * 1024);

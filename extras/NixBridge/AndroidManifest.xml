@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nix bridge: lets the Nix environment in Nix-on-Droid (com.termux.nix, SELinux domain
+     nix_app) use a few Android functions it can't reach itself: set the clipboard, post
+     a notification, add files to the media index, open a URL or a media file, share a
+     file or text through the share sheet; and (build 18) report battery/thermal/network
+     state, record from the microphone, hand over USB devices, and receive shares
+     ("Share → Nix-on-Droid", run by nix-inbox in the Nix environment).
+     A persistent system app serving the abstract Unix socket @lineage.rango.nixbridge;
+     only Nix-on-Droid's uid is answered (and only nix_app may connect: sepolicy 0004).
+     Client: `droid` in the phone's Nix configuration. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lineage.rango.nixbridge"
+    android:versionCode="2"
+    android:versionName="2.0">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- open a media file: we hand the viewer a read grant, so we need read access too -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- privileged (privapp-permissions-lineage.rango.nixbridge.xml): `droid open` starts
+         a viewer while Nix-on-Droid, not we, is in the foreground -->
+    <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    <!-- `droid status`: network type / metered -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- `droid record`: NOT pre-granted — the user allows it in a dialog on first use -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Share → Nix-on-Droid starts nix-inbox there (pre-granted by the ROM, like the
+         art feed's; only that fixed command is ever run) -->
+    <uses-permission android:name="com.termux.nix.permission.RUN_COMMAND" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- hardware-key signatures: Android's fingerprint dialog (Keys / ConfirmActivity) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- YubiKey over NFC (Nfc / NfcActivity): PIV commands from an allowlist only -->
+    <uses-permission android:name="android.permission.NFC" />
+    <!-- skylog (Sense): the GNSS receiver only runs for a location request — asked on first
+         use, NOT pre-granted; fixes are dropped, no position is ever recorded -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- rfscan: Wi-Fi scan results + cell info (location-gated by Android) and BLE
+         advertisers ("Nearby devices") — asked on first use, NOT pre-granted -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <!-- rfscan: Wi-Fi Direct peer discovery (TVs, printers, cameras, Miracast) -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <queries>
+        <package android:name="com.termux.nix" />
+    </queries>
+
+    <application
+        android:name=".BridgeApp"
+        android:label="Nix bridge"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:persistent="true"
+        android:allowBackup="false">
+        <!-- status page (no launcher icon): adb shell am start -n lineage.rango.nixbridge/.StatusActivity -->
+        <activity
+            android:name=".StatusActivity"
+            android:exported="true"
+            android:label="Nix bridge" />
+        <!-- `droid share`: read-only copies handed to the chosen app by a one-off grant.
+             Authority = package + ".share" (ShareProvider.authority; the dev build's
+             script renames it with the package). -->
+        <!-- the fingerprint confirmation for a key signature (no history, dialog look).
+             taskAffinity "" (also NfcActivity): its own task, so closing it returns to the
+             terminal, not to the bridge's status page if that was left open (build 18) -->
+        <activity
+            android:name=".ConfirmActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- "Hold the YubiKey to the back of the phone" (NFC reader mode needs the foreground) -->
+        <activity
+            android:name=".NfcActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+        <!-- quick-settings tiles (Tiles.java, build 19): rfscan now, skylog on/off -->
+        <service
+            android:name=".Tiles$Rfscan"
+            android:label="rfscan"
+            android:icon="@drawable/ic_tile_rfscan"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="false" />
+        </service>
+        <service
+            android:name=".Tiles$Skylog"
+            android:label="skylog"
+            android:icon="@drawable/ic_tile_skylog"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+        <!-- overnight upkeep: charging + idle → nix-nightly in Nix-on-Droid (photo/notes index) -->
+        <service
+            android:name=".NightlyJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <!-- skylog sampler: every 15 min while switched on (droid skylog on) -->
+        <service
+            android:name=".SkylogJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <!-- Photo search (launcher icon): your photos by meaning, searched in Nix-on-Droid -->
+        <activity
+            android:name=".SearchActivity"
+            android:exported="true"
+            android:label="Photo search"
+            android:icon="@android:drawable/ic_menu_search"
+            android:windowSoftInputMode="stateVisible|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Share → "Nix inbox" (any file, several files, or text). Not "Nix-on-Droid": the
+             Nix-on-Droid app has its own share target with that name (Termux file
+             receiver: edit/open) — same label, people pick the wrong one (2026-11-26) -->
+        <activity
+            android:name=".ShareReceiver"
+            android:exported="true"
+            android:label="Nix inbox"
+            android:icon="@drawable/ic_nix_inbox"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="lineage.rango.nixbridge.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
