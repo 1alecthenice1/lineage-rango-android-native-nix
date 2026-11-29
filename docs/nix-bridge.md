@@ -87,7 +87,7 @@ LineageOS 24, median of 5 runs (radio scan: 1 run). The script is
 | `rfscan --quick` (10 s radio scan + report) | 10.34 s | 10.81 s | ×1.05 |
 | NPU embedding server: start → accepting | 0.511 s | 1.895 s | ×3.7 |
 | NPU: embed 20 sentences | 0.498 s | 0.753 s | ×1.5 |
-| import matplotlib (`skylog plot`) | killed (SIGSYS)* | 1.680 s | — |
+| import matplotlib (`skylog plot`) | 0.347 s* | 1.680 s | ×4.8 |
 
 What this shows:
 
@@ -106,14 +106,23 @@ What this shows:
 So the bridge doesn't strictly need native Nix: everything above also works under
 proot. Native is what makes the tools built on it fast enough to use casually.
 
-\* **A gap this benchmark found.** Natively, importing matplotlib was killed by
-the app seccomp filter: OpenBLAS, the BLAS library behind numpy, calls `mbind()` on
-its buffers, and Android's app filter lacks it. Under proot it worked: proot
-intercepts system calls itself (how it gets past the filter wasn't investigated). The fix adds `mbind`, `get_mempolicy` and `set_mempolicy`
-to the native-Nix app's extra syscalls (`patches/bionic` 0001). They change only the
-calling process's own memory policy. The fix ships with build 23. This is the same
-kind of gap as the original five (`set_robust_list`, `rseq`, …): a syscall glibc
-software makes that bionic apps never do.
+\* **A gap this benchmark found.** In the first native run, importing matplotlib was
+killed by the app seccomp filter (SIGSYS). OpenBLAS, the BLAS library behind numpy,
+calls `mbind()` on its buffers, and Android's app filter lacks it. Under proot it
+worked: proot intercepts system calls itself (how it gets past the filter wasn't
+investigated). The fix adds `mbind`, `get_mempolicy` and `set_mempolicy` to the
+native-Nix app's extra syscalls (`patches/bionic` 0001). They change only the calling
+process's own memory policy. The native time in the table is from build 23, which
+has the fix. The other rows are from the first run on build 22. A re-run on build 23
+gave the same numbers within noise. This is the same kind of gap as the original
+five (`set_robust_list`, `rseq`, …): a syscall glibc software makes that bionic apps
+never do.
+
+A survey that followed traced 24 typical workloads (Python's scientific stack, git,
+rsync, ssh, restic, Node.js, ffmpeg, compilers, …) against the app allowlist. It found
+one more gap: Node.js (libuv) uses `io_uring`. That stays closed, because it is a large
+attack surface Android keeps shut on purpose. For the Nix app it now returns `ENOSYS`
+instead of killing the process, so libuv falls back to ordinary file I/O (build 23). Tested on the phone with Node.js 24.22.3 / libuv 1.52.1: file I/O (sync, async, 200 files in parallel), inotify, child processes, a loopback HTTP server, worker threads and crypto all pass, and `node -e 0` starts in 0.09 s (`phone/bench/node-test.sh`).
 
 ## Building on it
 
