@@ -24,8 +24,9 @@ to connect into `nix_app` (`patches/system/sepolicy` 0003, the rule the Nix brid
 uses) — Workstation adds no new rule and no new permission. The agent keeps the conversation
 and replays it when the screen reconnects, so closing the screen loses nothing.
 
-The agent itself lives in the Nix session configuration, not in this ROM repository; the
-protocol below is all the screen depends on.
+The agent is in [android-native-nix](https://github.com/1alecthenice1/android-native-nix)
+`session/workstation/` (a home-manager module: `workstation.enable = true`); the protocol
+below is all the screen depends on.
 
 ## What the screen does
 
