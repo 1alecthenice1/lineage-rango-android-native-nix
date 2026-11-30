@@ -36,9 +36,13 @@ rm -rf "$out/build"; mkdir -p "$out/build/classes"
 sed 's|android:authorities="lineage.rango.nixbridge.share"|android:authorities="lineage.rango.nixbridge.dev.share"|' \
     "$src/AndroidManifest.xml" > "$out/build/AndroidManifest.xml"
 grep -q 'nixbridge.dev.share' "$out/build/AndroidManifest.xml" || fail "provider authority not renamed"
+# Workstation: the dev copy reaches ws-agent over 127.0.0.1 (SELinux keeps an ordinary app
+# away from the Nix app's sockets), which needs INTERNET — the ROM bridge doesn't get it
+sed -i 's|<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />|&\n    <uses-permission android:name="android.permission.INTERNET" />|' "$out/build/AndroidManifest.xml"
+grep -q 'android.permission.INTERNET' "$out/build/AndroidManifest.xml" || fail "INTERNET not added for the dev copy"
 x86 /sdk/android-16/aapt2 compile --dir /src/res -o /out/build/res.zip
 x86 /sdk/android-16/aapt2 link -I /sdk/android-36/android.jar --manifest /out/build/AndroidManifest.xml \
-    --min-sdk-version 34 --target-sdk-version 36 --rename-manifest-package $dev --debug-mode \
+    --min-sdk-version 34 --target-sdk-version 36 --rename-manifest-package $dev --debug-mode -A /src/assets \
     -o /out/build/base.apk /out/build/res.zip
 "$jdk/javac" -Xlint:-options -Werror -source 17 -target 17 -encoding UTF-8 -classpath "$jar" \
     -d "$out/build/classes" $(find "$src/src" -name '*.java')
@@ -109,6 +113,9 @@ adb get-state >/dev/null 2>&1 || fail "phone not connected over adb"
 adb install -r "$out/NixBridge-dev.apk" >/dev/null && ok "installed"
 adb shell pm grant $dev android.permission.POST_NOTIFICATIONS
 adb shell pm grant $dev android.permission.READ_MEDIA_IMAGES
+# Workstation starts ws-agent in Nix-on-Droid (update.sh's audit lists the dev copy;
+# revoke: adb shell pm revoke lineage.rango.nixbridge.dev com.termux.nix.permission.RUN_COMMAND)
+adb shell pm grant $dev com.termux.nix.permission.RUN_COMMAND
 adb push "$out/bridge-client" /data/local/tmp/bridge-client >/dev/null
 adb shell chmod 755 /data/local/tmp/bridge-client
 adb shell am force-stop $dev

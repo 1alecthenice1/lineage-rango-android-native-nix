@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Workstation icon (2026-11-29): generative, drawn like the boot logo and the art feed
+     icon — ~/art/boot-logo/WsIcon.hs seed 24 (flow field drifting left → right like lines
+     of text, green → aqua → blue). Background = the strokes, foreground = a cream "</>". -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_workstation_bg" />
+    <foreground android:drawable="@drawable/ic_workstation_fg" />
+    <monochrome android:drawable="@drawable/ic_workstation_mono" />
+</adaptive-icon>

@@ -1,0 +1,2 @@
+Termux terminal-emulator + terminal-view (Apache-2.0), vendored with changes:
+see extras/NixBridge/assets/licenses/termux/NOTICE.md (shipped in the APK with the licence).

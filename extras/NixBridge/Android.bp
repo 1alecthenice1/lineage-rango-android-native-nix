@@ -6,6 +6,8 @@ android_app {
     srcs: ["src/**/*.java"],
     manifest: "AndroidManifest.xml",
     resource_dirs: ["res"],
+    // the Workstation screen's pages (WebView, no network)
+    asset_dirs: ["assets"],
     sdk_version: "current",
     min_sdk_version: "34",
     target_sdk_version: "36",

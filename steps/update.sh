@@ -60,13 +60,13 @@ verify() {
   [ "$got" = "$want" ] || fail "booted vbmeta $got ≠ this build's $want (update not installed, or the phone fell back to the old slot)"
   ok "the phone runs this build (vbmeta $want)"
 }
-run_command_audit() {   # who may run commands inside Nix-on-Droid (SSH keys, sops) — only the art feed should
+run_command_audit() {   # who may run commands inside Nix-on-Droid (SSH keys, sops) — only the art feed and the Nix bridge should
   local holders bad=0 p
   holders=$(adb shell dumpsys package packages | tr -d '\r' | awk '/^  Package \[/{p=substr($2,2,length($2)-2)} /com\.termux\.nix\.permission\.RUN_COMMAND: granted=true/{print p}' | sort -u)
   for p in $holders; do
     case "$p" in
       lineage.rango.artfeed) ok "RUN_COMMAND: $p (expected)" ;;
-      lineage.rango.nixbridge) ok "RUN_COMMAND: $p (expected, build 18+: Share → Nix-on-Droid runs nix-inbox)" ;;
+      lineage.rango.nixbridge) ok "RUN_COMMAND: $p (expected: Share/inbox, photo search, overnight job, skylog sampler)" ;;
       lineage.rango.artfeed.dev) echo "note: RUN_COMMAND granted to the dev copy $p (fine while testing; adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND)" ;;
       *) echo "✗ RUN_COMMAND granted to $p — it can run commands in Nix-on-Droid. Revoke: adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND"; bad=1 ;;
     esac

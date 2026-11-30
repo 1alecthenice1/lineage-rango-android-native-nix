@@ -14,7 +14,7 @@ tf=$(ls "$d"/*-target_files*.zip 2>/dev/null | grep -v signed | head -1) || true
 [ -n "$tf" ] || fail "no unsigned *-target_files.zip in $d"
 pkg() { nix build --no-link --print-out-paths --inputs-from "$(dirname "$0")/.." "nixpkgs#$1"; }
 "$(pkg python3)/bin/python3" -I - "$tf" extras/sepolicy/certs/nix-on-droid-fdroid.x509.pem <<'EOF'
-import base64, re, sys, zipfile, io
+import base64, hashlib, re, sys, zipfile, io
 tf, pem = sys.argv[1], sys.argv[2]
 z = zipfile.ZipFile(tf)
 names = set(z.namelist())
@@ -131,11 +131,42 @@ if nb in names:
         else:
             print("note  NixBridge: no quick-settings tiles in this build (build 19+)")
         dp = read("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.nixbridge.xml")
-        r("com.termux.nix.permission.RUN_COMMAND" in dp, "NixBridge (build 17+): RUN_COMMAND pre-granted (starts nix-inbox)")
+        r("com.termux.nix.permission.RUN_COMMAND" in dp, "NixBridge (build 17+): RUN_COMMAND pre-granted (inbox, photo search, overnight job, skylog sampler)")
         r("RECORD_AUDIO" not in dp and "ACCESS_FINE_LOCATION" not in dp, "NixBridge (build 17+): microphone + location NOT pre-granted (user allows them on first use)")
     else:
         print("note  NixBridge: no build-18 ops in this build (status/record/usb/inbox checks skipped)")
 r("(allow nix_app priv_app_all (unix_stream_socket (connectto)))" in cil, "sepolicy: nix_app may connect to the Nix bridge (priv_app_all)")
+# build 24: Workstation (Claude Code front end; docs/workstation.md)
+if nb in names and dex_has(nb, "Llineage/rango/nixbridge/WorkstationActivity;"):
+    with zipfile.ZipFile(io.BytesIO(z.read(nb))) as a:
+        inner = set(a.namelist())
+        manifest = a.read("AndroidManifest.xml")
+    r(all(f"assets/ws/{f}" in inner for f in ("index.html", "app.js", "style.css", "cm.js", "cm-licenses.txt")),
+      "NixBridge (build 24+): Workstation pages + CodeMirror bundle + licences in the APK")
+    perm = "android.permission.INTERNET"
+    r(perm.encode() not in manifest and perm.encode("utf-16-le") not in manifest,
+      "NixBridge (build 24+): no INTERNET permission (only the dev copy talks TCP to ws-agent)")
+    r("(allow priv_app_all nix_app (unix_stream_socket (connectto)))" in cil,
+      "sepolicy (build 24+): the bridge may connect to ws-agent's socket in nix_app (rule 0003, no new rule)")
+    r(b"android.speech.RecognitionService" in manifest or "android.speech.RecognitionService".encode("utf-16-le") in manifest,
+      "NixBridge (build 24+): may see speech recognizers (Workstation mic)")
+    # build 25: terminal tabs (Termux terminal-emulator/terminal-view, shells in ws-agent)
+    if dex_has(nb, "Llineage/rango/nixbridge/Terminals;"):
+        r(dex_has(nb, "Lcom/termux/view/TerminalView;") and dex_has(nb, "Lcom/termux/terminal/TerminalEmulator;")
+          and dex_has(nb, "Lcom/termux/view/SelectionActions;"),
+          "NixBridge (build 25+): Workstation terminal (Termux emulator + view, selection actions) compiled in")
+        r(not dex_has(nb, "Lcom/termux/terminal/JNI;"),
+          "NixBridge (build 25+): no local process (Termux's JNI left out: shells run in ws-agent)")
+        with zipfile.ZipFile(io.BytesIO(z.read(nb))) as a:
+            font = a.read("assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf") if "assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf" in inner else b""
+        r(hashlib.sha256(font).hexdigest() == "f01031f40e48dc29e1112e6b0b0450a2c6cd097f3f35cfff05c55cb311f8034c"
+          and all(f"assets/fonts/{f}" in inner for f in ("JetBrainsMono-OFL.txt", "NerdFonts-LICENSE.txt", "NerdFonts-license-audit.md"))
+          and all(f"assets/licenses/termux/{f}" in inner for f in ("LICENSE-Apache-2.0.txt", "NOTICE.md")),
+          "NixBridge (build 25+): terminal font (JetBrains Mono Nerd Font 3.4.0) + font and Termux licences in the APK")
+    else:
+        print("note  NixBridge: no Workstation terminal in this build (build 25+)")
+else:
+    print("note  NixBridge: no Workstation in this build (build 24+)")
 # build 20: Tailnet tile + auto-start (system user) and the tun2socks MTU fix
 ts = "SYSTEM_EXT/priv-app/TailnetSwitch/TailnetSwitch.apk"
 if ts in names:

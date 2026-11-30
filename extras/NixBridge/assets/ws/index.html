@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file:">
+<title>Workstation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="project" class="chip" title="Choose a project">…</button>
+  <span id="state" class="state"></span>
+  <span class="grow"></span>
+  <button id="btn-files" class="chip narrow-only">Files</button>
+  <button id="btn-term" class="chip" title="Terminals (shells in the Nix app, or on your other machines)">Terminal</button>
+  <button id="btn-history" class="chip">History</button>
+</header>
+<div id="banner" hidden></div>
+<main>
+  <aside id="side">
+    <div id="browser">
+      <div class="side-head"><span id="side-path">.</span><button id="side-up" class="chip small">Up</button></div>
+      <ul id="tree"></ul>
+    </div>
+    <div id="viewer" hidden>
+      <div class="side-head">
+        <span id="viewer-name"></span>
+        <button id="viewer-attach" class="chip small" title="Add this file (or the selected lines) to your next message">Attach</button>
+        <button id="viewer-save" class="chip small save" hidden>Save</button>
+        <button id="viewer-close" class="chip small">Close</button>
+      </div>
+      <div id="viewer-note" hidden></div>
+      <div id="editor"></div>
+    </div>
+  </aside>
+  <section id="chat-col">
+    <div id="chat" aria-live="polite"></div>
+    <div id="tray" hidden></div>
+  </section>
+</main>
+<div id="overlay" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><span id="sheet-title"></span><button id="sheet-close" class="chip small">Close</button></div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+<script src="cm.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

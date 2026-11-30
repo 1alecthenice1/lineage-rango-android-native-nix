@@ -46,6 +46,10 @@
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <queries>
         <package android:name="com.termux.nix" />
+        <!-- Workstation's mic: Android's (on-device) speech recognizer -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application
@@ -120,6 +124,24 @@
             android:label="Photo search"
             android:icon="@android:drawable/ic_menu_search"
             android:windowSoftInputMode="stateVisible|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Workstation (launcher icon): Claude Code on the Fold, front end only — Claude runs
+             in the Nix environment as ws-agent (docs/workstation.md).
+             Takes nothing from intents. configChanges: folding/unfolding (size, density) must
+             not recreate the screen — the page reflows by itself. -->
+        <activity
+            android:name=".WorkstationActivity"
+            android:exported="true"
+            android:label="Workstation"
+            android:icon="@drawable/ic_workstation"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
