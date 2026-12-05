@@ -795,6 +795,7 @@ public class WorkstationActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (terms != null) terms.setVisible(true);
         // a link that has been silent for a while is reconnected when the screen comes back:
         // the agent replays the conversation and the terminals reattach. 2026-12-04: after days
         // in the background the link stopped delivering replies (History and terminal input got
@@ -811,7 +812,12 @@ public class WorkstationActivity extends Activity {
         updatePosture();
     }
 
-    @Override protected void onPause() { resumed = false; sensors.unregisterListener(hingeListener); super.onPause(); }
+    @Override protected void onPause() {
+        resumed = false;
+        if (terms != null) terms.setVisible(false);
+        sensors.unregisterListener(hingeListener);
+        super.onPause();
+    }
 
     private void setBusy(boolean b) {
         busy = b;

@@ -42,7 +42,10 @@ below is all the screen depends on.
   `assets/licenses/termux/NOTICE.md`). The shells are pseudo-terminals owned by the agent —
   the screen only draws them, Termux's own JNI process code is left out. Every tab runs in
   tmux, so shells survive the agent restarting; tabs on another machine are `ssh -t <host>
-  tmux new-session -A …` and come back with **Reconnect** after a dropped connection. Extra
+  tmux new-session -A …` and come back with **Reconnect** after a dropped connection — by
+  themselves (build 28+): a dropped remote tab retries every 15 s while the screen is open,
+  for about 10 minutes, without taking the keyboard focus, so a tab to a machine that is
+  rebooting reattaches when it is back. Extra
   keys in two rows (ESC, TAB, CTRL, ALT, arrows, `| ~ / -`; HOME, END, PGUP, PGDN, DEL,
   `_ = { } [ ] " $`), pinch to zoom, JetBrains Mono Nerd Font
   (OFL-1.1 + the Nerd Fonts licences, in `assets/fonts/`) so editor icons draw.

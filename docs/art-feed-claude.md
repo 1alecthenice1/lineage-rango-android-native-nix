@@ -12,7 +12,10 @@ The art feed (`extras/ArtFeed`, the page left of the home screen) can ask Claude
 
 From build 27, **Read the text** first runs an on-device text detector on the Tensor G5's
 TPU. Claude then gets the whole work plus full-resolution crops of where the writing is.
-The rest of this page is how that was decided, measured, and built.
+The rest of this page is how that was decided, measured, and built. The Nix side is in
+[android-native-nix](https://github.com/1alecthenice1/android-native-nix) `session/`:
+`art-ask/`, `tpu-detect/` (with the conversion recipe), and `art-bench/` (the measurement
+scripts).
 
 ## How it works (no API key, no tools)
 
@@ -35,10 +38,9 @@ art feed (system app)                    Nix-on-Droid (unprivileged nix_app)
   permission request denied, one turn. Writing in an image is data to transcribe; the
   system prompt says so. The worst a prompt-injected picture can do is change the answer
   text.
-- **Models by task:**
-  - reading writing (and follow-ups on a reading): Opus, since cursive and worn
-    inscriptions are the hard vision case;
-  - "Tell me more": Sonnet, which has the knowledge, is faster, and is lighter on the plan.
+- **Model:** Sonnet for everything by default; it is lighter on the plan. Reading can be
+  switched to Opus for the hardest cursive (`ART_ASK_MODEL_READ`). The measurements below
+  were made with Opus.
 
 ## The question
 
@@ -135,6 +137,22 @@ tokens and +10 s. Per work: better on 12, worse on 7, the same on 21.
   3,400 × 473 handscroll (+0.35).
 - **Biggest loss:** a portrait with 59 colophon boxes, more than the 6-detail cap (−0.13).
 
+### A token budget instead of a fixed number of crops
+
+The 6-detail cap cost recall on works with many inscriptions. In variant D, regions are
+taken in rank order until all images reach 12,000 visual tokens. There are at most 16
+details, which stays under the 20-image threshold where Claude's per-image limits get
+stricter.
+
+| | overview + 6 crops | **overview + crops to 12,000 tokens** |
+|---|---|---|
+| characters read, all 40 works | 29.1 % | **32.2 %** |
+| works with ≥ 20 characters | 27.8 % | **30.9 %** |
+| input tokens / time per answer | 6,264 / 37 s | 6,462 / 34 s |
+
+The portrait with 59 colophon boxes gained +0.17. That is +111 % over build 26's single
+1,568 px image. The art feed uses the token budget.
+
 ## Running the detector on the TPU
 
 ### Conversion
@@ -191,7 +209,8 @@ crops come out the same.
 - **art-ask:**
   - Keeps `tpu-detect` running as a child process: the compile happens once per session,
     no socket, no new permission.
-  - For "Read the text" and its follow-ups it sends the overview plus crops.
+  - For "Read the text" and its follow-ups it sends the overview plus crops, up to a
+    12,000-token budget.
   - With no detector or no writing found, it sends one image at Claude's limits.
   - "Read text here" crops and "Tell me more" stay one image.
 - **Art feed (build 27):** for reading it sends up to 4,096 px at q92, so the crops are truly
@@ -217,8 +236,8 @@ Nothing from Google Lens or ML Kit is used.
 
 ## Limits and next ideas
 
-- **The 6-detail cap:** works with many colophons lose some. A second pass for the
-  remaining regions, or a token budget instead of a count, would help.
+- **Sonnet:** the crop gains were measured with Opus. How Sonnet, now the default, reads
+  the same 40 works is not measured yet.
 - **Detection is axis-aligned** after the expansion. That's fine for regions, not for
   reading single tilted lines.
 - **Recognition stays with Claude.** An on-device recogniser (PP-OCRv5 rec) could show an

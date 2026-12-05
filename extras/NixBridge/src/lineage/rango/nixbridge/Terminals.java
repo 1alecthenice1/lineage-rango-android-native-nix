@@ -84,6 +84,16 @@ final class Terminals {
     // a dropped connection — an ended tab with a session name can Reconnect
     private final Map<String, String> tmuxOf = new LinkedHashMap<>();
     private final Map<String, Boolean> reconnectable = new LinkedHashMap<>();
+    // auto-reconnect (2026-12-05: open a proto tab, reboot into proto — it comes back by itself):
+    // a dropped remote tmux tab retries every 15 s while the screen is in front, up to 40 times
+    // (~10 min); a tab that stayed connected 30 s resets the count. Retries don't steal focus.
+    private static final long RETRY_MS = 15_000;
+    private static final int RETRY_MAX = 40;
+    private final android.os.Handler retry = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Map<String, Integer> retries = new LinkedHashMap<>();     // tmux name → tries
+    private final Map<String, Long> openedAt = new LinkedHashMap<>();       // tab id → uptime ms
+    private final Map<String, Boolean> autoOpen = new LinkedHashMap<>();    // tmux → was current
+    private boolean visible;
     private String pendingPaste;          // "Run in terminal" before any terminal exists
     // a scroll in a tmux tab (mouse wheel → tmux copy mode): the next typed key first takes
     // the pane out of copy mode, else it's a copy-mode command ("f" = jump prompt, 2026-11-30)
@@ -203,6 +213,36 @@ final class Terminals {
         open(s.host, t);
     }
 
+    /** a dropped remote tab: try again in RETRY_MS (while the screen is in front) */
+    private void scheduleRetry(TerminalSession s) {
+        String t = tmuxOf.get(s.id);
+        if (t == null) return;
+        Long since = openedAt.get(s.id);
+        if (since != null && android.os.SystemClock.uptimeMillis() - since > 30_000) retries.remove(t);
+        int n = retries.getOrDefault(t, 0);
+        if (n >= RETRY_MAX) {
+            s.feed("\r\n[gave up reconnecting automatically - press Enter to try again]".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            retries.remove(t);
+            return;
+        }
+        retries.put(t, n + 1);
+        if (n == 0)
+            s.feed("\r\n[retrying every 15 s while this screen is open]".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        retry.postDelayed(() -> retryNow(s), RETRY_MS);
+    }
+
+    private void retryNow(TerminalSession s) {
+        if (!sessions.containsKey(s.id) || s.isRunning() || !Boolean.TRUE.equals(reconnectable.get(s.id))) return;
+        if (!visible) { retry.postDelayed(() -> retryNow(s), RETRY_MS); return; }   // wait for the screen
+        String t = tmuxOf.get(s.id);
+        if (t == null) return;
+        autoOpen.put(t, current == s);
+        reconnect(s);
+    }
+
+    /** the Workstation screen is in front (onResume) or not (onPause): retries only run in front */
+    void setVisible(boolean v) { visible = v; }
+
     /** close for good: hang up and end its tmux session (also for an ended tab) */
     private void close(TerminalSession s) {
         try {
@@ -231,6 +271,12 @@ final class Terminals {
                 break;
             case "term_opened":
                 if (s == null) s = add(id, ev.optString("host"), ev.optString("title"), ev.optString("tmux", null));
+                openedAt.put(id, android.os.SystemClock.uptimeMillis());
+                Boolean wasCurrent = autoOpen.remove(ev.optString("tmux", ""));
+                if (wasCurrent != null) {            // an automatic reconnect: no focus, no keyboard
+                    if (wasCurrent || current == null) select(s);
+                    break;
+                }
                 select(s);
                 host.reveal();
                 view.requestFocus();
@@ -247,6 +293,7 @@ final class Terminals {
                     boolean again = tmuxOf.containsKey(id) && ev.optInt("code") != 0;
                     reconnectable.put(id, again);
                     s.ended(ev.optInt("code"), again);
+                    if (again && !s.host.equals("phone")) scheduleRetry(s);
                 }
                 break;
             case "term_bell":
@@ -365,6 +412,7 @@ final class Terminals {
 
     private void remove(TerminalSession s) {
         sessions.remove(s.id);
+        openedAt.remove(s.id);
         tmuxOf.remove(s.id);
         reconnectable.remove(s.id);
         scrolled.remove(s.id);
@@ -546,6 +594,8 @@ final class Terminals {
     };
 
     private void endedEnter(TerminalSession s) {
+        String t = tmuxOf.get(s.id);
+        if (t != null) retries.remove(t);
         if (Boolean.TRUE.equals(reconnectable.get(s.id))) reconnect(s);
         else remove(s);
     }

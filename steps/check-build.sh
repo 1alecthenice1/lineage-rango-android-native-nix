@@ -101,6 +101,10 @@ if "SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk" in names:
           "ArtFeed (build 26+): Read text here in the zoom view (the zoomed-in part)")
         r("(allow priv_app_all nix_app (unix_stream_socket (connectto)))" in cil,
           "sepolicy (build 26+): the art feed may reach art-ask in nix_app (rule 0003, no new rule)")
+        if dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "sampleFor"):
+            r(True, "ArtFeed (build 27+): reading decodes large images at >= 2576 px and sends up to 4096 px (art-ask crops)")
+        else:
+            print("note  ArtFeed: reading still sends 1568 px (build 27+)")
     else:
         print("note  ArtFeed: no Claude features in this build (build 26+)")
 r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.artfeed.xml" in names,
@@ -173,6 +177,17 @@ if nb in names and dex_has(nb, "Llineage/rango/nixbridge/WorkstationActivity;"):
           and all(f"assets/fonts/{f}" in inner for f in ("JetBrainsMono-OFL.txt", "NerdFonts-LICENSE.txt", "NerdFonts-license-audit.md"))
           and all(f"assets/licenses/termux/{f}" in inner for f in ("LICENSE-Apache-2.0.txt", "NOTICE.md")),
           "NixBridge (build 25+): terminal font (JetBrains Mono Nerd Font 3.4.0) + font and Termux licences in the APK")
+        # build 27: host menu (several machines), second key row, chat/terminal divider
+        if dex_has(nb, "ws-terminals"):
+            r(dex_has(nb, "Open a terminal on another machine") and dex_has(nb, "PGUP")
+              and dex_has(nb, "Drag to resize the chat and the terminal; double-tap to reset"),
+              "NixBridge (build 27+): Workstation host menu, second extra-keys row, draggable divider")
+        else:
+            print("note  NixBridge: no Workstation polish in this build (build 27+)")
+        if dex_has(nb, "retrying every 15 s while this screen is open"):
+            r(True, "NixBridge (build 28+): dropped remote tabs reconnect by themselves (every 15 s, ~10 min, no focus change)")
+        else:
+            print("note  NixBridge: no automatic reconnect in this build (build 28+)")
     else:
         print("note  NixBridge: no Workstation terminal in this build (build 25+)")
 else:
@@ -209,6 +224,10 @@ if routes in names and "goto $LOCAL" in read(routes):
     fc = "SYSTEM_EXT/etc/selinux/system_ext_file_contexts"
     r(fc in names and re.search(r"system_ext/bin/tailnet-ip\s+u:object_r:tailnet_tun_exec", read(fc)) is not None,
       "sepolicy (build 26+): tailnet-ip runs in tailnet_tun (no new domain, no new rule)")
+    if ">/dev/null 2>&1" in rt.split("lan() {", 1)[-1].split("\n}", 1)[0]:
+        r(True, "tailnet (build 27+): tailnet-ip output to /dev/null (no TIOCGWINSZ denial in tailnet_tun)")
+    else:
+        print("note  tailnet-ip still writes to init's pipe (harmless denial; build 27+)")
 else:
     print("note  no tailnet LAN exemption in this build (build 26+)")
 # build 22: quiet log — the tailscale CLI's harmless lookups, Python's isatty (TCGETS2)
