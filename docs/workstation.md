@@ -43,7 +43,8 @@ below is all the screen depends on.
   the screen only draws them, Termux's own JNI process code is left out. Every tab runs in
   tmux, so shells survive the agent restarting; tabs on another machine are `ssh -t <host>
   tmux new-session -A …` and come back with **Reconnect** after a dropped connection. Extra
-  keys (ESC, TAB, CTRL, ALT, arrows, `| ~ / -`), pinch to zoom, JetBrains Mono Nerd Font
+  keys in two rows (ESC, TAB, CTRL, ALT, arrows, `| ~ / -`; HOME, END, PGUP, PGDN, DEL,
+  `_ = { } [ ] " $`), pinch to zoom, JetBrains Mono Nerd Font
   (OFL-1.1 + the Nerd Fonts licences, in `assets/fonts/`) so editor icons draw.
 - **Run** on shell code blocks in Claude's replies types the command into the terminal
   without pressing Enter. **Attach to chat** (long-press a terminal selection) sends terminal
@@ -52,11 +53,15 @@ below is all the screen depends on.
   terminal rang the bell (`long-job; printf '\a'`) or a tab ended.
 - **Dictation**: the microphone records on the phone and the agent transcribes offline with
   whisper — no audio leaves the phone.
-- **Layouts follow the fold**: unfolded = files | chat, terminal below; folded = one pane at a
+- **Layouts follow the fold**: unfolded = files | chat, terminal below (drag the bar between
+  them to resize; double-tap it for the default; typing in the terminal has its own size); folded = one pane at a
   time (Back returns to the chat); half-folded on a table = code on top, chat below.
 - **Other machines**: the agent can relay a project to another machine over SSH, and
   terminals can open there. Which machines appear is the agent's configuration — the app
-  names none.
+  names none. With several, the terminal bar's host button opens a menu and remembers the
+  last choice. A typical loop: copy commands on one machine, reboot into the other, open a
+  tab there and run them. A tab to a machine that is still booting shows "Disconnected —
+  press Enter to reconnect".
 
 ## Security properties
 

@@ -137,7 +137,7 @@ final class Terminals {
         view.setOnFocusChangeListener((v, has) -> host.terminalFocus(has));
         pane.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        pane.addView(extraKeys(), new LinearLayout.LayoutParams(-1, (int) (40 * dp)));
+        pane.addView(extraKeys(), new LinearLayout.LayoutParams(-1, (int) (76 * dp)));
     }
 
     /** JetBrains Mono Nerd Font from the app's assets (nvim icons), else Android's monospace */
@@ -260,7 +260,8 @@ final class Terminals {
         return true;
     }
 
-    /** the other machines ws-agent may open terminals on (replay_done "hosts"): one button each */
+    /** the other machines ws-agent may open terminals on (replay_done "hosts"): one button, a
+     *  menu when there are several */
     void setHosts(JSONArray list) {
         java.util.List<String> h = new java.util.ArrayList<>();
         if (list != null)
@@ -271,7 +272,31 @@ final class Terminals {
         if (h.equals(hosts)) return;
         hosts = h;
         hostButtons.removeAllViews();
-        for (String n : h) hostButtons.addView(chip("+ " + n, v -> open(n)));
+        if (h.size() == 1) {
+            hostButtons.addView(chip("+ " + h.get(0), v -> open(h.get(0))));
+            return;
+        }
+        // several machines (2026-12-05, e.g. two systems on one computer: copy commands in one,
+        // reboot into the other, run them there): one button, a tap picks the machine; it shows
+        // the last one used
+        String last = a.getSharedPreferences("ws-terminals", Activity.MODE_PRIVATE).getString("host", h.get(0));
+        if (!h.contains(last)) last = h.get(0);
+        Button b = chip("+ " + last + " \u25be", null);
+        b.setContentDescription("Open a terminal on another machine");
+        b.setOnClickListener(v -> {
+            android.widget.PopupMenu m = new android.widget.PopupMenu(a, v);
+            String cur = a.getSharedPreferences("ws-terminals", Activity.MODE_PRIVATE).getString("host", h.get(0));
+            for (int i = 0; i < h.size(); i++) m.getMenu().add(0, i, i, (h.get(i).equals(cur) ? "\u2713 " : "    ") + h.get(i));
+            m.setOnMenuItemClickListener(item -> {
+                String n = h.get(item.getItemId());
+                a.getSharedPreferences("ws-terminals", Activity.MODE_PRIVATE).edit().putString("host", n).apply();
+                b.setText("+ " + n + " \u25be");
+                open(n);
+                return true;
+            });
+            m.show();
+        });
+        hostButtons.addView(b);
     }
 
     /** after (re)connecting (replay_done "terms"): the agent's terminals are the truth */
@@ -390,10 +415,25 @@ final class Terminals {
     }
 
     // ---- extra keys: ESC TAB CTRL ALT arrows and the symbols a phone keyboard hides ----------
+    // row 2 (2026-12-05): moving in editors/pagers and the shell symbols that need the
+    // keyboard's second page
     private View extraKeys() {
+        LinearLayout both = new LinearLayout(a);
+        both.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setBackgroundColor(BAR);
+        both.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout row2 = new LinearLayout(a);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setBackgroundColor(BAR);
+        both.addView(row2, new LinearLayout.LayoutParams(-1, 0, 1));
+        key(row2, "HOME", () -> keyCode(KeyEvent.KEYCODE_MOVE_HOME));
+        key(row2, "END", () -> keyCode(KeyEvent.KEYCODE_MOVE_END));
+        key(row2, "PGUP", () -> keyCode(KeyEvent.KEYCODE_PAGE_UP));
+        key(row2, "PGDN", () -> keyCode(KeyEvent.KEYCODE_PAGE_DOWN));
+        key(row2, "DEL", () -> keyCode(KeyEvent.KEYCODE_FORWARD_DEL));
+        for (String sym : new String[] {"_", "=", "{", "}", "[", "]", "\"", "$"}) key(row2, sym, () -> codePoint(sym.codePointAt(0)));
         key(row, "ESC", () -> keyCode(KeyEvent.KEYCODE_ESCAPE));
         key(row, "TAB", () -> keyCode(KeyEvent.KEYCODE_TAB));
         ctrlBtn = key(row, "CTRL", () -> { ctrl = !ctrl; paintMods(); });
@@ -403,7 +443,7 @@ final class Terminals {
         key(row, "↑", () -> keyCode(KeyEvent.KEYCODE_DPAD_UP));
         key(row, "→", () -> keyCode(KeyEvent.KEYCODE_DPAD_RIGHT));
         for (String sym : new String[] {"|", "~", "/", "-"}) key(row, sym, () -> codePoint(sym.codePointAt(0)));
-        return row;
+        return both;
     }
 
     private Button key(LinearLayout row, String label, Runnable r) {

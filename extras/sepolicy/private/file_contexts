@@ -10,6 +10,8 @@
 /(system/)?system_ext/bin/tun2socks       u:object_r:tailnet_tun_exec:s0
 # tailnet-routes: run by tun2socks (post-up) and as the tailnet-down service
 /(system/)?system_ext/bin/tailnet-routes  u:object_r:tailnet_tun_exec:s0
+# tailnet-ip: iproute2 for tailnet-routes' LAN rules (same domain, no transition)
+/(system/)?system_ext/bin/tailnet-ip      u:object_r:tailnet_tun_exec:s0
 /(system/)?system_ext/bin/tailnet-login   u:object_r:tailnet_login_exec:s0
 /data/misc/tailscale(/.*)?                u:object_r:tailscale_data_file:s0
 /data/misc/tailscale-run(/.*)?            u:object_r:tailscale_run_file:s0

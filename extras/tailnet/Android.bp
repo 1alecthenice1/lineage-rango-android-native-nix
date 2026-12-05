@@ -32,6 +32,18 @@ cc_prebuilt_binary {
     check_elf_files: false,
 }
 
+// iproute2 7.0, static (steps/tailnet-fetch.sh builds it): ipproto/sport rule selectors for
+// tailnet-routes' LAN exemption, which Android's own ip (2017) lacks
+cc_prebuilt_binary {
+    name: "rango_tailnet_ip",
+    stem: "tailnet-ip",
+    srcs: ["bin/tailnet-ip"],
+    compile_multilib: "first",
+    system_ext_specific: true,
+    strip: { none: true },
+    check_elf_files: false,
+}
+
 sh_binary {
     name: "tailnet-routes",
     src: "tailnet-routes.sh",

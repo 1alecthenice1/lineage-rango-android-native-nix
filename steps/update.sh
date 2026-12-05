@@ -40,9 +40,22 @@ usb_speed() {
   done
   echo 0
 }
+# on the build host's USB-C port (ACPI CIXH2030:01; the xhci-hcd.N number changes when the port is
+# re-created): the vendor kernel's USB-C controller dies when the phone re-enumerates by
+# itself — adb server restarts, a USB gadget reset, the reboot after an install ("xHCI host
+# controller not responding, assume dead", 2026-12-04; a USB-C event froze the build host 2026-11-13).
+# Only a physical replug recovers it.
+on_usb_c() {
+  local d
+  for d in /sys/bus/usb/devices/*; do
+    [ "$(cat "$d/idVendor" 2>/dev/null)" = 18d1 ] && { readlink -f "$d" | grep -q '/CIXH2030:01/'; return; }
+  done
+  return 1
+}
 check_usb() {
   local s; s=$(usb_speed)
   [ "${s%%.*}" -ge 480 ] 2>/dev/null && return
+  on_usb_c && fail "phone is at ${s} Mbit/s on the build host's USB-C port — unplug and replug the cable (a gadget reset would crash that port), then rerun"
   # phone-side gadget reset re-enumerates the link (tested on a real 12M case
   # 2026-11-16, after an Updater reboot: 12 → 480). NEVER usbreset on the build host's side —
   # that froze the build host (2026-11-15).
@@ -92,6 +105,10 @@ verify)
 local)
   (cd "$d" && sha256sum --quiet -c SHA256SUMS) || fail "checksums"
   phone; newer; check_usb
+  if on_usb_c; then
+    printf '\033[33m! the phone is on the build host'"'"'s USB-C port: when it reboots after the install, that port can\n'
+    printf '  crash (replug the cable to recover) — a USB-A port avoids it\033[0m\n'
+  fi
   # name the copy after the build dir (e.g. lineage-rango-2026-11-16-build11-ota.zip):
   # every build's OTA is called lineage-rango-signed-ota.zip, and adb push keeps the build host's
   # mtime (UTC) → build 11 showed as "Nov 15" in the file picker (2026-11-16)

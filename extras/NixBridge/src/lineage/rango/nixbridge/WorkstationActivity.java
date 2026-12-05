@@ -110,6 +110,10 @@ public class WorkstationActivity extends Activity {
     private Terminals terms;
     private LinearLayout inputBar;
     private boolean termShown, termFocused;
+    /** wide layout: the draggable bar between chat and terminal, and the chat's share of the
+     *  height — one for "terminal shown", one for "typing in the terminal" (keyboard up) */
+    private View divider;
+    private float split = 0.5f, splitTyping = 0.22f;
     private final android.window.OnBackInvokedCallback backToChat = () -> showTerminal(false);
     private boolean backRegistered;
 
@@ -122,6 +126,7 @@ public class WorkstationActivity extends Activity {
         volatile Closeable conn;
         volatile WorkstationActivity screen;
         volatile boolean closed, everConnected;
+        volatile long lastLine;       // when the agent last sent anything (stall check)
         volatile String afterHello;   // sent once after the first hello (reopen a remote project)
 
         interface Closeable { void close() throws IOException; }
@@ -155,7 +160,8 @@ public class WorkstationActivity extends Activity {
                     tell("{\"ev\":\"link\",\"up\":true}");
                     BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8), 1 << 16);
                     String line;
-                    while ((line = r.readLine()) != null) tell(line);
+                    lastLine = System.currentTimeMillis();
+                    while ((line = r.readLine()) != null) { lastLine = System.currentTimeMillis(); tell(line); }
                     // closed by the agent (quit/idle exit, or another screen took over)
                     out = null;
                     tell("{\"ev\":\"link\",\"up\":false}");
@@ -179,7 +185,10 @@ public class WorkstationActivity extends Activity {
             if (a != null) a.main.post(() -> a.fromAgent(line));
             // terminal output can be a flood and never notifies: skip it before parsing
             if (!resumed && app != null && !line.startsWith("{\"ev\": \"term_output")
-                    && !line.startsWith("{\"ev\": \"term_snapshot")) maybeNotify(app, line);
+                    && !line.startsWith("{\"ev\": \"term_snapshot")) {
+                try { maybeNotify(app, line); }
+                catch (RuntimeException e) { Log.w(TAG, "notification", e); }   // never take the reader down
+            }
         }
 
         void send(String line) {
@@ -711,6 +720,50 @@ public class WorkstationActivity extends Activity {
                 .show();
     }
 
+    /** the bar between chat and terminal (wide layout): drag to share the height, double-tap
+     *  for the defaults; remembered per state (terminal shown / typing in it) */
+    private View makeDivider(LinearLayout root) {
+        split = prefs().getFloat("split", 0.5f);
+        splitTyping = prefs().getFloat("splitTyping", 0.22f);
+        float dp = getResources().getDisplayMetrics().density;
+        View d = new View(this) {
+            final android.graphics.Paint grip = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                grip.setColor(Color.parseColor("#859289"));
+                float w = 36 * dp, h = 4 * dp, cx = getWidth() / 2f, cy = getHeight() / 2f;
+                c.drawRoundRect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, h, h, grip);
+            }
+        };
+        d.setBackgroundColor(Color.parseColor("#2d353b"));
+        d.setContentDescription("Drag to resize the chat and the terminal; double-tap to reset");
+        android.view.GestureDetector taps = new android.view.GestureDetector(this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDoubleTap(android.view.MotionEvent e) {
+                split = 0.5f; splitTyping = 0.22f;
+                prefs().edit().putFloat("split", split).putFloat("splitTyping", splitTyping).apply();
+                layoutPanes();
+                return true;
+            }
+        });
+        d.setOnTouchListener((v, e) -> {
+            taps.onTouchEvent(e);
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                int[] at = new int[2];
+                root.getLocationOnScreen(at);
+                int bar = inputBar.getVisibility() == View.VISIBLE ? inputBar.getHeight() : 0;
+                float avail = root.getHeight() - bar - v.getHeight();
+                if (avail <= 0) return true;
+                float f = Math.max(0.12f, Math.min(0.85f, (e.getRawY() - at[1] - bar) / avail));
+                if (termFocused) splitTyping = f; else split = f;
+                layoutPanes();
+            } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                prefs().edit().putFloat("split", split).putFloat("splitTyping", splitTyping).apply();
+            }
+            return true;
+        });
+        return d;
+    }
+
     private void layoutPanes() {
         if (terms == null) return;
         boolean n = narrow();
@@ -723,8 +776,10 @@ public class WorkstationActivity extends Activity {
         web.setVisibility(termShown && n ? View.GONE : View.VISIBLE);
         inputBar.setVisibility(termShown && n || typing ? View.GONE : View.VISIBLE);
         pane.setVisibility(termShown ? View.VISIBLE : View.GONE);
-        wp.weight = !termShown || n ? 1f : typing ? 0.22f : 0.5f;
-        pp.weight = !termShown || n ? 1f : typing ? 0.78f : 0.5f;
+        float chat = typing ? splitTyping : split;
+        wp.weight = !termShown || n ? 1f : chat;
+        pp.weight = !termShown || n ? 1f : 1f - chat;
+        if (divider != null) divider.setVisibility(termShown && !n ? View.VISIBLE : View.GONE);
         web.setLayoutParams(wp);
         pane.setLayoutParams(pp);
         // Back: from a full-screen terminal to the chat (narrow only)
@@ -740,6 +795,16 @@ public class WorkstationActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        // a link that has been silent for a while is reconnected when the screen comes back:
+        // the agent replays the conversation and the terminals reattach. 2026-12-04: after days
+        // in the background the link stopped delivering replies (History and terminal input got
+        // no answer, no error, no banner) until the bridge was restarted.
+        Link l = link;
+        if (l != null && l.everConnected && !l.closed
+                && System.currentTimeMillis() - l.lastLine > 60_000) {
+            Log.i(TAG, "link silent for " + (System.currentTimeMillis() - l.lastLine) / 1000 + " s: reconnecting");
+            ensureLink();
+        }
         getSystemService(NotificationManager.class).cancel(NOTE_ID);
         Sensor h = sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
         if (h != null) sensors.registerListener(hingeListener, h, SensorManager.SENSOR_DELAY_UI);
@@ -862,6 +927,9 @@ public class WorkstationActivity extends Activity {
                 box.requestFocus();
             return false;
         });
+        divider = makeDivider(root);
+        root.addView(divider, new LinearLayout.LayoutParams(-1, (int) (14 * dp)));
+        divider.setVisibility(View.GONE);
         root.addView(terms.pane(), new LinearLayout.LayoutParams(-1, 0, 1));
         terms.pane().setVisibility(View.GONE);
         setContentView(root);

@@ -54,7 +54,7 @@ PRODUCT_PACKAGES += NixBridge
 # Tailnet for every app (docs/tailnet.md, option C):
 # official tailscaled (userspace) + tun2socks; OFF unless switched on (`adb shell setprop sys.rango.tailnet 1`)
 # (test build). Binaries fetched + sha256-checked by steps/tailnet-fetch.sh.
-PRODUCT_PACKAGES += rango_tailscaled rango_tailscale rango_tun2socks tailnet-routes tailnet-login
+PRODUCT_PACKAGES += rango_tailscaled rango_tailscale rango_tun2socks rango_tailnet_ip tailnet-routes tailnet-login
 # build 20: Tailnet tile + auto-start on chosen networks (extras/TailnetSwitch, system user)
 PRODUCT_PACKAGES += TailnetSwitch
 

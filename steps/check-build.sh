@@ -93,6 +93,16 @@ if "SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk" in names:
         r(True, "ArtFeed (build 19+): Sky live wallpaper compiled in")
     else:
         print("note  ArtFeed: no Sky live wallpaper in this build (build 19+)")
+    if dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/ClaudeAsk;"):
+        r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "lineage.rango.art-ask")
+          and dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "art-askd"),
+          "ArtFeed (build 26+): Claude — Tell me more / Read the text via art-ask in Nix-on-Droid (socket + art-askd)")
+        r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Read text here"),
+          "ArtFeed (build 26+): Read text here in the zoom view (the zoomed-in part)")
+        r("(allow priv_app_all nix_app (unix_stream_socket (connectto)))" in cil,
+          "sepolicy (build 26+): the art feed may reach art-ask in nix_app (rule 0003, no new rule)")
+    else:
+        print("note  ArtFeed: no Claude features in this build (build 26+)")
 r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.artfeed.xml" in names,
   "ArtFeed (build 15+): Nix-on-Droid RUN_COMMAND pre-granted (default-permissions xml)")
 print("== build 16+: Nix bridge (clipboard, notifications, media index for Nix-on-Droid)")
@@ -187,6 +197,20 @@ if rc in names and "service tailnet-prefs" in read(rc):
       "sepolicy (build 21+): tailnet-prefs may wait for tailscaled's socket")
 else:
     print("note  no tailnet-prefs in this build (build 21+)")
+# build 26: LAN exemption — tailscaled's UDP to the LAN skips a VPN app's tunnel
+routes = "SYSTEM_EXT/bin/tailnet-routes"
+if routes in names and "goto $LOCAL" in read(routes):
+    r("SYSTEM_EXT/bin/tailnet-ip" in names,
+      "tailnet (build 26+): tailnet-ip (iproute2 7 with ipproto/sport selectors) installed")
+    rt = read(routes)
+    r("ipproto udp sport $TS_PORT goto $LOCAL" in rt and "ipproto udp sport $TS_PORT unreachable" in rt
+      and "lan del" in rt,
+      "tailnet (build 26+): LAN rules — only tailscaled's UDP :41641 to private addresses, off-link refused, removed on down")
+    fc = "SYSTEM_EXT/etc/selinux/system_ext_file_contexts"
+    r(fc in names and re.search(r"system_ext/bin/tailnet-ip\s+u:object_r:tailnet_tun_exec", read(fc)) is not None,
+      "sepolicy (build 26+): tailnet-ip runs in tailnet_tun (no new domain, no new rule)")
+else:
+    print("note  no tailnet LAN exemption in this build (build 26+)")
 # build 22: quiet log — the tailscale CLI's harmless lookups, Python's isatty (TCGETS2)
 if re.search(r"\(allow tailnet_login proc_stat \(file", cil):
     r(re.search(r"\(dontaudit tailnet_login nix_mnt_file \(dir \([^)]*search", cil) is not None,

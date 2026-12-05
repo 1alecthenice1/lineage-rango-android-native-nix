@@ -106,3 +106,25 @@ like theirs by default), a DNS fallback for public names (we only resolve tailne
 through the proxy; `Health` is empty), a throw route when a mobile carrier hands out
 100.64.0.0/10 addresses (CGNAT — rule 9000 would then capture traffic to that carrier
 subnet; not seen on this SIM).
+
+## LAN exemption past a VPN app (build 26)
+
+With a VPN app connected (LAN connections allowed), the phone and a computer on the
+same Wi-Fi still met only through a DERP relay (~230 ms): tailscaled runs as the system user,
+Android applies the VPN to that user, and the VPN app's routing table is a plain default route
+into its tunnel — the computer's direct-path probes reached the phone, the replies went into
+the tunnel. Android exempts a VPN app's own sockets with `protect()`; tailscaled is not that
+app, so `tailnet-routes` adds two rules instead:
+
+| priority | rule | effect |
+|---|---|---|
+| 12999 | to 10/8, 172.16/12, 192.168/16, 169.254/16, fe80::/10, fc00::/7, `ipproto udp sport 41641` → `goto 25000` | tailscaled's WireGuard/disco UDP to a private address skips the VPN rules (~13000) and reaches Android's local-network rule (25000: the current network's on-link routes) |
+| 25001 | same match → `unreachable` | an off-link private address is refused instead of falling through to the internet path |
+
+Only tailscaled's UDP from its own port matches; everything else — tailscaled's traffic to
+the internet included — keeps the VPN. Android's `ip` (iproute2 from 2017) has no
+`ipproto`/`sport` selectors, so the build ships a static iproute2 7.0 as `tailnet-ip`
+(built from this repo's nixpkgs pin by `steps/tailnet-fetch.sh`, sha256-checked), labelled
+`tailnet_tun_exec` like `tailnet-routes`: no new domain, no new SELinux rule. The rule logic
+was checked in a network namespace with the phone's rule layout (VPN at 13000, local routes at
+25000, default network at 29998).

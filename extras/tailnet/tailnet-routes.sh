@@ -6,6 +6,28 @@
 T=7100
 P=9000
 DEV=tailnet0
+# LAN exemption (build 26): a VPN app swallowed tailscaled's packets to the LAN, so
+# phone and computer at home met through a DERP relay instead of directly. tailscaled's
+# WireGuard/disco UDP (source port 41641, its --port) to a private address jumps past the VPN
+# rules (~13000) to Android's local-network rule (25000: the current network's on-link
+# routes); off-link private addresses are refused (25001), so nothing falls through to the
+# internet path. All other traffic — tailscaled's to the internet included — keeps the VPN.
+IP=/system_ext/bin/tailnet-ip
+[ -x "$IP" ] || IP=ip
+TS_PORT=41641
+LOCAL=25000      # netd RULE_PRIORITY_LOCAL_ROUTES (Android 17)
+LAN4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16"
+LAN6="fe80::/10 fc00::/7"
+lan() {   # lan add|del — output to /dev/null: iproute2 7 probes the terminal size of its stdout (ioctl TIOCGWINSZ on init's pipe → SELinux denial in tailnet_tun, build 26)
+  for n in $LAN4; do
+    $IP rule "$1" priority 12999 to "$n" ipproto udp sport $TS_PORT goto $LOCAL >/dev/null 2>&1
+    $IP rule "$1" priority 25001 to "$n" ipproto udp sport $TS_PORT unreachable >/dev/null 2>&1
+  done
+  for n in $LAN6; do
+    $IP -6 rule "$1" priority 12999 to "$n" ipproto udp sport $TS_PORT goto $LOCAL >/dev/null 2>&1
+    $IP -6 rule "$1" priority 25001 to "$n" ipproto udp sport $TS_PORT unreachable >/dev/null 2>&1
+  done
+}
 case "$1" in
 up)
   ip link set "$DEV" up
@@ -20,10 +42,17 @@ up)
   ip -6 rule del to fd7a:115c:a1e0::/48 lookup $T priority $P 2>/dev/null
   ip -6 rule add to fd7a:115c:a1e0::/48 lookup $T priority $P
   log -t tailnet "tailnet0 up: 100.64.0.0/10 + fd7a:115c:a1e0::/48 → table $T, rule $P"
+  lan del; lan add
+  if $IP rule show priority 12999 | grep -q "sport $TS_PORT"; then
+    log -t tailnet "LAN exemption: tailscaled UDP :$TS_PORT to private addresses → local network (rule 12999 → $LOCAL)"
+  else
+    log -t tailnet "LAN exemption NOT installed ($IP lacks ipproto/sport?)"
+  fi
   ;;
 down)
   ip rule del to 100.64.0.0/10 lookup $T priority $P 2>/dev/null
   ip -6 rule del to fd7a:115c:a1e0::/48 lookup $T priority $P 2>/dev/null
+  lan del
   log -t tailnet "tailnet rules removed"
   ;;
 *) echo "usage: tailnet-routes up|down" >&2; exit 2 ;;

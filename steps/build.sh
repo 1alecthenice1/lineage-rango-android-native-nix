@@ -32,6 +32,6 @@ case "${1:-start}" in
     vm_ssh "tmux has-session -t build 2>/dev/null && echo 'already running' ||
             { [ ! -s /src/build.log ] || mv /src/build.log /src/build.log.\$(date +%s); } &&
             tmux new -d -s build 'set -o pipefail; ( $run ) 2>&1 | tee -a /src/build.log'" || fail "start"
-    ok "build running in tmux on the VM — ./steps/build.sh status" ;;
+    ok "build running in tmux on the VM — ./steps/build.sh status; then ./steps/after-build.sh (fetch, check, VM delete, phone notice)" ;;
   *) fail "usage: $0 [start|status]" ;;
 esac
