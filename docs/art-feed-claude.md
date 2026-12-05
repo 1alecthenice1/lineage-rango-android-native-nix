@@ -240,6 +240,9 @@ Nothing from Google Lens or ML Kit is used.
   the same 40 works is not measured yet.
 - **Detection is axis-aligned** after the expansion. That's fine for regions, not for
   reading single tilted lines.
-- **Recognition stays with Claude.** An on-device recogniser (PP-OCRv5 rec) could show an
-  instant draft while Claude works.
+- **Recognition stays with Claude.** PP-OCRv5's mobile recogniser on the same 40 works
+  reads 9.0 % of the characters, vs Claude's 32.2 % with crops. It works partly on clear
+  regular script, but gives nothing or wrong characters on cursive, seal script and small
+  writing, and simplifies traditional characters. So there is no on-device "draft"; that
+  would need a recogniser trained on calligraphy.
 - **The measurements are one run per variant.** Repeats would show the run-to-run noise.
