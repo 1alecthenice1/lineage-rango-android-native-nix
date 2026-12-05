@@ -16,6 +16,10 @@ DATA_TYPE=${DATA_TYPE:-pd-ssd}
 # deleted and the build starts over). LOCAL_SSD=0 = persistent data disk.
 # c2d-highcpu-56 accepts only 0, 4 or 8 local SSDs → 4 = 1.5 TB RAID 0
 LOCAL_SSD=${LOCAL_SSD:-4}
+# cost guard (2026-12-05): Google ends the VM after this run time (delete with local SSDs,
+# stop with a data disk) — a forgotten or stuck VM costs at most ~5 h × $1.11.
+# A fresh build is ~2 h; raise it for long sessions (MAX_RUN=8h; units s/m/h/d)
+MAX_RUN=${MAX_RUN:-5h}
 gcloud compute instances describe "$NAME" --zone "$ZONE" >/dev/null 2>&1 && fail "$NAME already exists (steps/vm-delete.sh first)"
 if [ "${IMAGE:-}" = debian ]; then
   img=image-family=debian-12,image-project=debian-cloud
@@ -25,6 +29,8 @@ else
   img=image-family=lineage-builder,image-project=$PROJECT
 fi
 fw_allow_pro || fail "firewall rule"
+# runs as lineage-uploader (create objects in the build bucket, nothing else; steps/bucket-setup.sh)
+gcloud iam service-accounts describe "$UPLOADER" >/dev/null 2>&1 || fail "no $UPLOADER — run steps/bucket-setup.sh"
 if [ "$LOCAL_SSD" -gt 0 ] && [ "${IMAGE:-}" != debian ]; then
   disk_args=(); for _ in $(seq "$LOCAL_SSD"); do disk_args+=(--local-ssd=interface=NVME); done
   term=DELETE   # local SSD contents don't survive a stop anyway
@@ -33,7 +39,8 @@ else
   term=STOP
 fi
 gcloud compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE" \
-  --provisioning-model=SPOT --instance-termination-action="$term" \
+  --provisioning-model=SPOT --instance-termination-action="$term" --max-run-duration="$MAX_RUN" \
+  --service-account="$UPLOADER" --scopes=storage-rw \
   --create-disk=boot=yes,device-name=boot,"$img",size=50,type=pd-balanced,auto-delete=yes \
   "${disk_args[@]}" \
   --tags=lineage-builder \
@@ -41,6 +48,7 @@ gcloud compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE"
   || fail "instance create"
 rm -f "$HOME/.ssh/known_hosts.gce"
 ip=$(vm_ip)
+ok "ends itself after $MAX_RUN ($term) — uploads to gs://$BUCKET as ${UPLOADER%%@*}"
 if [ "$term" = DELETE ]; then ok "created $NAME ($MACHINE, ${LOCAL_SSD}x375 GB local NVMe) at $ip"
 else ok "created $NAME ($MACHINE, ${DATA_GB} GB $DATA_TYPE data) at $ip"; fi
 for i in $(seq 30); do vm_ssh true 2>/dev/null && { ok "SSH works"; exit 0; }; sleep 10; done

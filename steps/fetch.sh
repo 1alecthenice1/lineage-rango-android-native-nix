@@ -4,6 +4,7 @@
 #   DEST=<dir> ./steps/fetch.sh      another folder (resumes / skips what is already there)
 #   FROM=/src/<dir> ./steps/fetch.sh a copy set aside on the VM (see below)
 #   STREAMS=8                        parallel SSH streams per file
+#   PREFIX=build<N>/<time> ./steps/fetch.sh   from the build bucket (after-build's default)
 #   ONLY=otatools                    only files whose name contains this (tests)
 #   REUSE=0                          always download, even if an earlier build has the file
 # Parallel ranged download (2026-12-05): the VPN → GCE path caps every TCP flow
@@ -20,9 +21,13 @@ STREAMS=${STREAMS:-8}
 builds=$HOME/phone/rango/builds
 # under ~/phone/rango: re-buildable, no need to back it up
 dest=${DEST:-$builds/$(date +%F)}
+# PREFIX=build<N>/<time> (default since 2026-12-05, set by after-build from build.sh's
+# record): download from the bucket the VM uploaded to — no VM needed, no SSH ranges
+if [ -z "${PREFIX:-}" ]; then
 # the VM's address once (gcloud), with retries — every later step uses it
 for t in 1 2 3 4 5 6; do ip=$(vm_ip 2>/dev/null) && [ -n "$ip" ] && break; echo "no VM address yet (try $t)"; sleep 20; done
 [ -n "${ip:-}" ] || fail "cannot reach gcloud / the VM"
+fi
 ssh_vm() { local t; for t in 1 2 3 4 5; do ssh "${SSH_OPTS[@]}" "builder@$ip" "$@" && return 0; sleep 20; done; return 1; }
 mkdir -p "$dest"
 # one fetch per folder: on 2026-11-15 a stopped rsync's script retried while a
@@ -37,6 +42,36 @@ cleanup() {  # SIGKILL the stream subshells first (a TERM waits for their sleep/
   for p in $(jobs -p); do kids=$(pgrep -P "$p"); kill -9 "$p" 2>/dev/null; [ -n "$kids" ] && kill $kids 2>/dev/null; done
 }
 trap 'cleanup; exit 130' INT TERM HUP
+
+# ---- bucket mode ---------------------------------------------------------------------
+# gcloud storage cp: parallel sliced download, resumes after a break (tracker files),
+# checks Cloud Storage's CRC32C; then every file must match the SHA256SUMS the VM wrote
+if [ -n "${PREFIX:-}" ]; then
+  src=gs://$BUCKET/$PREFIX
+  gcloud storage cat "$src/READY" >/dev/null 2>&1 || fail "$src has no READY marker (upload not finished, or the build failed)"
+  gcloud storage cp "$src/SHA256SUMS" "$dest/SHA256SUMS.vm" >/dev/null 2>&1 || fail "no $src/SHA256SUMS"
+  [ "$(grep -c . "$dest/SHA256SUMS.vm")" = 3 ] || fail "SHA256SUMS should list 3 files: $(cat "$dest/SHA256SUMS.vm")"
+  while read -r H name; do
+    [ -n "${ONLY:-}" ] && [[ "$name" != *"$ONLY"* ]] && continue
+    f=$dest/$name
+    if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$H" ]; then ok "$name already here"; continue; fi
+    prev=; [ "${REUSE:-1}" = 1 ] && prev=$(grep -l "^$H  $name\$" "$builds"/*/SHA256SUMS 2>/dev/null | grep -v "^$dest/" | head -1)
+    if [ -n "$prev" ] && [ -f "$(dirname "$prev")/$name" ] && cp --reflink=auto "$(dirname "$prev")/$name" "$f" &&
+       [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$H" ]; then
+      ok "$name unchanged since $(basename "$(dirname "$prev")") — copied"; continue
+    fi
+    s=$SECONDS
+    gcloud storage cp "$src/$name" "$f" < /dev/null || fail "$name: download failed — rerun to resume"
+    [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$H" ] || { rm -f "$f"; fail "$name: sha256 differs from the VM's (removed; rerun)"; }
+    ok "$name fetched in $(( SECONDS - s )) s ($(( $(stat -c %s "$f") / 1024 / (SECONDS - s + 1) )) KB/s)"
+  done < "$dest/SHA256SUMS.vm"
+  gcloud storage cp "$src/build.log" "$dest/build.log" >/dev/null 2>&1 && ok "build.log (timings: grep '^===' $dest/build.log)"
+  [ -n "${ONLY:-}" ] && exit 0
+  while read -r _ name; do [ -s "$dest/$name" ] || fail "$name missing in $dest"; done < "$dest/SHA256SUMS.vm"
+  ok "hashes match the VM's"
+  ( cd "$dest" && sha256sum *.zip > SHA256SUMS ) && ok "in $dest" && cat "$dest/SHA256SUMS"
+  exit 0
+fi
 
 # a VPN reconnect changes the build host's address and the VM's firewall then drops SSH:
 # after repeated failures one stream re-allows the current address (serialised)
@@ -124,8 +159,12 @@ info=$(ssh_vm "for p in $(tr '\n' ' ' < "$dest/.files"); do echo \"\$(stat -c %s
 while read -r size sha p; do
   [ -n "$sha" ] || fail "no hash for $p"
   [ -n "${ONLY:-}" ] && [[ "$(basename "$p")" != *"$ONLY"* ]] && continue
-  pget "$p" "$size" "$sha"
+  pget "$p" "$size" "$sha" < /dev/null   # ssh inside pget would eat the rest of the list
 done <<< "$info"
 rsync -e "ssh ${SSH_OPTS[*]}" "builder@$ip:$manifest" "$dest/" || fail "manifest"
 ok "hashes match the VM"
+# every listed file must be here (build 27: a stdin bug fetched only the first one, unnoticed)
+if [ -z "${ONLY:-}" ]; then
+  while read -r p; do [ -s "$dest/$(basename "$p")" ] || fail "$(basename "$p") missing in $dest"; done < "$dest/.files"
+fi
 ( cd "$dest" && sha256sum *.zip > SHA256SUMS ) && ok "in $dest" && cat "$dest/SHA256SUMS"

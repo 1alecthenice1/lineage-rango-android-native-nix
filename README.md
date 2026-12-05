@@ -27,10 +27,16 @@ optional at signing time, off since build 10).
  ─────────────────────────                     ──────────────────────
  steps/vm-create.sh  ───────────────────────▶  NixOS image (vm/builder.nix)
                                                └─ podman: Ubuntu 24.04 container
+ steps/bucket-setup.sh (once)  ────────────▶  build bucket (14-day lifecycle) +
+                                               upload-only service account
  steps/build.sh      ───────────────────────▶     repo sync, extract blobs from
-                                                  Google's factory image, build
- steps/fetch.sh      ◀─── target-files + otatools
- steps/vm-delete.sh  ───────────────────────▶  (everything deleted)
+                                                  Google's factory image, build,
+                                                  upload output + READY to the bucket
+ steps/after-build.sh  waits for READY ◀──────  bucket: target-files, otatools,
+   ├ steps/fetch.sh    ◀──────────────────────    manifest, build.log, SHA256SUMS
+   ├ steps/check-build.sh
+   └ steps/vm-delete.sh ────────────────────▶  (VM deleted; Google also ends it
+                                                after MAX_RUN, default 5 h)
  steps/keys-create.sh   (once; keys never leave home unencrypted)
  steps/sign-native.sh   the same signing natively on an ARM64 host: ~12 min instead
                         of 3.5 h, self-tested byte-identical (docs/signing-on-arm64.md)
@@ -131,8 +137,14 @@ optional at signing time, off since build 10).
 
 ## Cost
 
-A full build is a few dollars of spot VM time; nothing runs between builds
-(`steps/vm-delete.sh`). A GCP budget alert guards the project.
+A fresh build is ~2 h of spot VM time (~$1.11/h for c2d-highcpu-56 + 4 local SSDs,
+December 2026 prices: ~$2.20); an incremental `SYNC=0` rebuild on the same VM ~11 min.
+Nothing runs between builds (`steps/vm-delete.sh`; `--max-run-duration` ends a forgotten
+VM by itself). The VM hands its output to a bucket in its own region (free transfer),
+so the build host's download no longer goes over the VM's internet egress ($0.12/GB, ~$0.64 per
+build) — Cloud Storage downloads fall under its 100 GB/month free tier — and doesn't
+depend on the VM still existing. The bucket deletes objects after 14 days (cents per
+month). A GCP budget alert guards the project.
 
 ## Never in this repository
 

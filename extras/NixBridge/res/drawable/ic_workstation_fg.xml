@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Workstation icon mark (2026-12-05): a thin cream "</>" with an Everforest-green slash,
+     inside the 66 dp safe zone (same geometry as ic_workstation_mono). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#D3C6AA" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M43.75,41.25L33.75,54L43.75,66.75" />
+    <path android:strokeColor="#D3C6AA" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M64.25,41.25L74.25,54L64.25,66.75" />
+    <path android:strokeColor="#A7C080" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:pathData="M58.75,37.5L49.25,70.5" />
+</vector>

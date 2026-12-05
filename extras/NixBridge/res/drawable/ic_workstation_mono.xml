@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- themed-icon layer (monochrome): the same "</>" as WsIcon.hs (864 px canvas / 8 = 108 dp) -->
+<!-- themed-icon layer (monochrome) and notification icon: the same "</>" as ic_workstation_fg -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="5.5" android:strokeLineCap="round"
-        android:strokeLineJoin="round" android:pathData="M41.25,41.25L30.75,54L41.25,66.75" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="5.5" android:strokeLineCap="round"
-        android:pathData="M59.25,37.5L48.75,70.5" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="5.5" android:strokeLineCap="round"
-        android:strokeLineJoin="round" android:pathData="M66.75,41.25L77.25,54L66.75,66.75" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M43.75,41.25L33.75,54L43.75,66.75" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M64.25,41.25L74.25,54L64.25,66.75" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:pathData="M58.75,37.5L49.25,70.5" />
 </vector>

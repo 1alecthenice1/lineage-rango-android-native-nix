@@ -28,8 +28,11 @@ public class ConfirmActivity extends Activity {
         new BiometricPrompt.Builder(this)
                 .setTitle("Use the phone key?")
                 .setSubtitle(what)
+                // the Fold's fingerprint sensor is the power button: a press cancels the
+                // prompt (Android's early user cancel, 2026-12-05), a resting finger signs
                 .setDescription("Nix-on-Droid asks to sign with the key in the security chip. "
-                        + "Approve only if you just started this.")
+                        + "Approve only if you just started this. Rest your finger on the "
+                        + "power button — pressing it cancels.")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
                         | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build()
@@ -48,7 +51,9 @@ public class ConfirmActivity extends Activity {
 
                             @Override
                             public void onAuthenticationError(int code, CharSequence msg) {
-                                p.error = "declined (" + msg + ")";
+                                // the code lets droid-agent tell a system cancel (5: e.g. a
+                                // power-button press) from the user saying no (10) or lockout
+                                p.error = "declined [code " + code + "] (" + msg + ")";
                                 finishWith();
                             }
                         });

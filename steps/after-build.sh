@@ -26,14 +26,27 @@ notify() {  # prio title message — host + step names only, never log contents
 }
 
 # ---- 1. wait for the build -----------------------------------------------------------
-say "build $N: waiting for the VM's build to finish"
+# bucket hand-off (2026-12-05): the VM uploads to gs://$BUCKET/<prefix> and writes READY
+# (or FAILED) last; build.sh recorded the prefix. Without a record (a build started by an
+# older build.sh) the output is fetched from the VM over SSH as before.
+prefix=$(cat "$builds/.prefix-$N" 2>/dev/null)
+say "build $N: waiting for the VM's build to finish${prefix:+ (→ gs://$BUCKET/$prefix)}"
 fails=0
 while :; do
-  st=$(vm_ssh 'if grep -q "^=== .* DONE" /src/build.log 2>/dev/null; then echo done
-                elif tmux has-session -t build 2>/dev/null; then echo running
+  if [ -n "$prefix" ]; then
+    gcloud storage cat "gs://$BUCKET/$prefix/READY" >/dev/null 2>&1 && { say "build finished and uploaded"; break; }
+    if gcloud storage cat "gs://$BUCKET/$prefix/FAILED" >/dev/null 2>&1; then
+      notify 5 "LineageOS build $N failed" "build.log in gs://$BUCKET/$prefix; VM kept (./steps/build.sh status)."; exit 1
+    fi
+  fi
+  st=$(vm_ssh 'if tmux has-session -t build 2>/dev/null; then echo running
+                elif grep -q "^=== .* DONE" /src/build.log 2>/dev/null; then echo done
                 else echo "stopped $(grep "^===" /src/build.log 2>/dev/null | tail -1 | cut -c5-80)"; fi' 2>/dev/null)
   case "$st" in
-    done) say "build finished"; break ;;
+    done) if [ -z "$prefix" ]; then say "build finished"; break; fi
+          # session over, build DONE, but no READY: the upload failed (READY may land late: one more look)
+          sleep 30; gcloud storage cat "gs://$BUCKET/$prefix/READY" >/dev/null 2>&1 && { say "build finished and uploaded"; break; }
+          notify 4 "LineageOS build $N: upload failed" "build done but no READY in gs://$BUCKET/$prefix. VM kept: rerun the upload or PREFIX= ./steps/fetch.sh over SSH."; exit 1 ;;
     running) fails=0 ;;
     stopped*) notify 5 "LineageOS build $N failed" "stopped during: ${st#stopped }. VM kept (./steps/build.sh status)."; exit 1 ;;
     *) fails=$((fails + 1))
@@ -51,7 +64,7 @@ done
 dest=$builds/$(date +%F)-build$N
 say "fetching into $dest"
 s=$SECONDS
-DEST=$dest ./steps/fetch.sh || { notify 4 "LineageOS build $N: fetch failed" "VM kept; rerun: DEST=$dest ./steps/fetch.sh"; exit 1; }
+DEST=$dest PREFIX=$prefix ./steps/fetch.sh || { notify 4 "LineageOS build $N: fetch failed" "VM kept; rerun: DEST=$dest PREFIX=$prefix ./steps/fetch.sh"; exit 1; }
 say "fetch took $(( (SECONDS - s) / 60 )) min"
 
 # ---- 3. check ---------------------------------------------------------------------------

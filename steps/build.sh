@@ -20,18 +20,31 @@ case "${1:-start}" in
     [ "$(sha256sum extras/media/bootanimation.zip 2>/dev/null | cut -d' ' -f1)" = "$sum" ] \
       || fail "extras/media/bootanimation.zip is not seed $seed's — run steps/bootanim.sh <build number>"
     ok "boot animation: seed $seed"
-    rsync -a --delete -e "ssh ${SSH_OPTS[*]}" vm/remote-build.sh vm/Containerfile patches extras "builder@$(vm_ip):/src/" || fail "copy"
+    # each build (also each SYNC=0 rebuild) gets its own bucket prefix; after-build reads it
+    prefix="build$seed/$(date -u +%Y%m%dT%H%M%SZ)"
+    prefix_file=$HOME/phone/rango/builds/.prefix-$seed; mkdir -p "${prefix_file%/*}"
+    gcloud storage buckets describe "gs://$BUCKET" >/dev/null 2>&1 || fail "no bucket gs://$BUCKET — run steps/bucket-setup.sh"
+    rsync -a --delete -e "ssh ${SSH_OPTS[*]}" vm/remote-build.sh vm/upload.sh vm/Containerfile patches extras "builder@$(vm_ip):/src/" || fail "copy"
     if [ "${BUILD_ENV:-container}" = container ]; then
       # same uid inside (keep-id) so /src stays builder-owned; HOME on /src
       # seccomp unconfined: Bazel's linux-sandbox (kernel build) creates nested namespaces;
       # no pids limit + host ulimits: podman's default 2048 pids broke 56 parallel javac/turbine
       run='mkdir -p /src/home /src/ctx && podman build -q '"${APT_SNAPSHOT+--build-arg APT_SNAPSHOT=$APT_SNAPSHOT}"' -t lineage-env -f /src/Containerfile /src/ctx >/dev/null && podman run --rm --userns=keep-id --security-opt seccomp=unconfined --pids-limit=-1 --ulimit host -e HOME=/src/home -e SYNC='"${SYNC:-1}"' -v /src:/src -w /src lineage-env bash /src/remote-build.sh'
+      # then hand the output to the bucket (vm/upload.sh; --network host: metadata server)
+      up='podman run --rm --userns=keep-id --network host -v /src:/src lineage-env bash /src/upload.sh '"$BUCKET $prefix"
     else
       run='aosp-env /src/remote-build.sh'
+      up='aosp-env bash /src/upload.sh '"$BUCKET $prefix"
     fi
-    vm_ssh "tmux has-session -t build 2>/dev/null && echo 'already running' ||
+    # (an explicit if: the old `has-session && echo || … && tmux new` also ran the rest when running)
+    st=$(vm_ssh "if tmux has-session -t build 2>/dev/null; then echo running; else
             { [ ! -s /src/build.log ] || mv /src/build.log /src/build.log.\$(date +%s); } &&
-            tmux new -d -s build 'set -o pipefail; ( $run ) 2>&1 | tee -a /src/build.log'" || fail "start"
+            echo $prefix > /src/build-prefix &&
+            tmux new -d -s build 'set -o pipefail; ( $run ) 2>&1 | tee -a /src/build.log; rc=\$?; ( $up \$rc ) 2>&1 | tee -a /src/build.log' && echo started; fi") || fail "start"
+    [ "$st" = running ] && { ok "already running (gs://$BUCKET/$(cat "$prefix_file" 2>/dev/null))"; exit 0; }
+    [ "$st" = started ] || fail "start ($st)"
+    echo "$prefix" > "$prefix_file"
+    ok "output goes to gs://$BUCKET/$prefix (READY or FAILED last)"
     ok "build running in tmux on the VM — ./steps/build.sh status; then ./steps/after-build.sh (fetch, check, VM delete, phone notice)" ;;
   *) fail "usage: $0 [start|status]" ;;
 esac

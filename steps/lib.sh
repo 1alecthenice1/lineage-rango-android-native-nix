@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.." || exit 1
 . ./.gcp.env
 NAME=${NAME:-lineage-builder}
 ZONE=${ZONE:-us-central1-a}
+# build output hand-off (steps/bucket-setup.sh): the VM uploads, the build host downloads
+BUCKET=${BUCKET:-$PROJECT-builds}
+UPLOADER=lineage-uploader@$PROJECT.iam.gserviceaccount.com
 _sdk() { nix build --no-link --print-out-paths --inputs-from "$(dirname "$0")/.." "nixpkgs#$1"; }
 gcloud() { "$(_sdk google-cloud-sdk)/bin/gcloud" --project "$PROJECT" "$@"; }
 vm_ip() { gcloud compute instances describe "$NAME" --zone "$ZONE" --format='value(networkInterfaces[0].accessConfigs[0].natIP)'; }
