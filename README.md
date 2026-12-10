@@ -20,6 +20,20 @@ multiprocessing, interactive bash). Updates install via the Updater app (local
 update) **and** recovery sideload, both accepting only our key. No root (Magisk is
 optional at signing time, off since build 10).
 
+## In plain terms
+
+This is my personal Android operating system for the Pixel 10 Pro Fold. I build LineageOS from source on a temporary Google Cloud server, sign it with my own keys at home, and relock the phone's bootloader so it only accepts software I signed. It is the full working example behind [android-native-nix](https://github.com/1alecthenice1/android-native-nix).
+
+**What it shows:**
+- **A repeatable build pipeline:** scripted steps create the cloud server, build, hand off the output through a storage bucket, and delete the server. A fresh build costs about $2.20; a forgotten server shuts itself off.
+- **Security kept intact:** verified boot with my own keys, updates that only install if I signed them, and no root by default.
+- **Troubleshooting written down:** every problem hit during the build (hardware quirks, signing failures, an app that crashed every 12 seconds) is recorded with its cause and fix under *Findings worth knowing*.
+- **AI on the device:** Claude on the art feed and an on-phone coding Workstation, both running without extra permissions (details in the *Additions* table).
+
+The rest of this page is the full technical record.
+
+---
+
 ## How it works
 
 ```
