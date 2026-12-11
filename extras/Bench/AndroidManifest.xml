@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bench (build 28): engineering reading — how software maps onto hardware. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lineage.rango.bench"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <!-- the sources (blogs, arXiv, Hacker News, Lobsters, forums, talk schedules) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- required by JobScheduler for RefreshJob's network constraint (build 28 crashed at
+         launch without it: SecurityException from JobScheduler.schedule in onCreate) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- TPU embedding server + Claude server in Nix-on-Droid (pre-granted by
+         default-permissions-lineage.rango.bench.xml) -->
+    <uses-permission android:name="com.termux.nix.permission.RUN_COMMAND" />
+    <!-- the background refresh job (charging + Wi-Fi) survives reboots -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <queries>
+        <package android:name="com.termux.nix" />
+        <!-- "Try it" opens Workstation (Nix bridge app) -->
+        <package android:name="lineage.rango.nixbridge" />
+    </queries>
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/ic_bench"
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".BenchActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ItemActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+        <activity
+            android:name=".ConnectionsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <service
+            android:name=".RefreshJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>

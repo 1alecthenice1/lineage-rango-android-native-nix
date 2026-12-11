@@ -15,7 +15,10 @@ magick=$(nix build --no-link --print-out-paths --inputs-from "$(dirname "$0")/..
 
 (
   cd "$art"
-  if [ ! -x build/BootAnim ] || [ BootAnim.hs -nt build/BootAnim ] || [ Common.hs -nt build/BootAnim ]; then
+  # also rebuild when the binary's dynamic loader is gone (nix.gc removed its glibc, 2026-12-07)
+  interp=$( [ -x build/BootAnim ] && file -b build/BootAnim | grep -o 'interpreter [^,]*' | cut -d' ' -f2 )
+  if [ ! -x build/BootAnim ] || [ BootAnim.hs -nt build/BootAnim ] || [ Common.hs -nt build/BootAnim ] \
+     || { [ -n "$interp" ] && [ ! -e "$interp" ]; }; then
     ghc=$(nix build .#ghc --no-link --print-out-paths)/bin/ghc
     "$ghc" -O2 -threaded -outputdir build -o build/BootAnim BootAnim.hs >/dev/null
   fi

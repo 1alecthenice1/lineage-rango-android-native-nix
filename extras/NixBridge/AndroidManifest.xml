@@ -13,7 +13,15 @@
     android:versionCode="2"
     android:versionName="2.0">
 
+    <!-- build 29: Messaging's scam check asks NixBridge to start the TPU embedding server
+         (TpuEmbedStart) — signature only: apps signed with this ROM's key -->
+    <permission
+        android:name="lineage.rango.permission.START_TPU_EMBED"
+        android:label="start the on-device TPU embedding server"
+        android:protectionLevel="signature" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "What's new" after an update (WhatsNew, build 28) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- open a media file: we hand the viewer a read grant, so we need read access too -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -55,7 +63,7 @@
     <application
         android:name=".BridgeApp"
         android:label="Nix bridge"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:icon="@drawable/ic_nixbridge"
         android:persistent="true"
         android:allowBackup="false">
         <!-- status page (no launcher icon): adb shell am start -n lineage.rango.nixbridge/.StatusActivity -->
@@ -122,7 +130,7 @@
             android:name=".SearchActivity"
             android:exported="true"
             android:label="Photo search"
-            android:icon="@android:drawable/ic_menu_search"
+            android:icon="@drawable/ic_photosearch"
             android:windowSoftInputMode="stateVisible|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -173,5 +181,22 @@
             android:authorities="lineage.rango.nixbridge.share"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <receiver
+            android:name=".TpuEmbedStart"
+            android:exported="true"
+            android:permission="lineage.rango.permission.START_TPU_EMBED" />
+        <!-- "What's new" after an update (build 28): first boot of a new build → one notification -->
+        <receiver
+            android:name=".WhatsNew"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".WhatsNew$Page"
+            android:exported="false"
+            android:label="What's new"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
     </application>
 </manifest>

@@ -40,6 +40,10 @@ grep -q 'nixbridge.dev.share' "$out/build/AndroidManifest.xml" || fail "provider
 # away from the Nix app's sockets), which needs INTERNET — the ROM bridge doesn't get it
 sed -i 's|<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />|&\n    <uses-permission android:name="android.permission.INTERNET" />|' "$out/build/AndroidManifest.xml"
 grep -q 'android.permission.INTERNET' "$out/build/AndroidManifest.xml" || fail "INTERNET not added for the dev copy"
+# the signature permission the system NixBridge owns (build 29) can't be declared by a second
+# signer: the dev copy uses its own name for it (Messaging only talks to the system NixBridge)
+sed -i 's|lineage.rango.permission.START_TPU_EMBED|lineage.rango.permission.START_TPU_EMBED.dev|g' "$out/build/AndroidManifest.xml"
+grep -q 'START_TPU_EMBED"' "$out/build/AndroidManifest.xml" && fail "START_TPU_EMBED not renamed for the dev copy"
 x86 /sdk/android-16/aapt2 compile --dir /src/res -o /out/build/res.zip
 x86 /sdk/android-16/aapt2 link -I /sdk/android-36/android.jar --manifest /out/build/AndroidManifest.xml \
     --min-sdk-version 34 --target-sdk-version 36 --rename-manifest-package $dev --debug-mode -A /src/assets \

@@ -1,0 +1,30 @@
+// Read with Claude (build 28): share or pick any image (sign, menu, label, page, handwriting,
+// screenshot) → its writing transcribed + translated by Claude, with the phone's TPU finding the
+// writing first (art-ask in Nix-on-Droid, context "photo"). Own app since build 28 (first drafted
+// inside the art feed). Plain framework APIs only, so steps/read-dev.sh can build it on the build host.
+android_app {
+    name: "ReadClaude",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "current",
+    min_sdk_version: "34",
+    target_sdk_version: "36",
+    // privileged = priv_app domain: sepolicy 0003 lets priv apps connect to the Nix app's
+    // sockets (art-ask). No privileged permissions requested, so no privapp-permissions file.
+    privileged: true,
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+    required: ["default-permissions-lineage.rango.read.xml"],
+}
+
+// Nix-on-Droid's RUN_COMMAND granted by the default-grant policy (first boot, each OTA), so the
+// app can start its art-ask server (`art-askd start TOKEN 0 read`)
+prebuilt_etc {
+    name: "default-permissions-lineage.rango.read.xml",
+    src: "default-permissions-lineage.rango.read.xml",
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
+}

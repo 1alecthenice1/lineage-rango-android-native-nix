@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- nixbridge icon mark (build 29): cream + Everforest green, 4.25 strokes inside the 66 dp safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#D3C6AA" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:pathData="M34,47V71M74,47V71M34,71C37,52 71,52 74,71" />
+    <path android:strokeColor="#A7C080" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:pathData="M27,47H81" />
+</vector>

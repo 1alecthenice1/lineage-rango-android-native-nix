@@ -1,0 +1,1543 @@
+From aac5836f71597833b347fc467bade1cd72ac28bc Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Sun, 6 Dec 2026 17:51:07 +0000
+Subject: [PATCH] Updater: our update screen in the ROM's Everforest look
+
+lineage-rango: the main screen and the settings page are drawn by rango/
+(Compose, Material 3, always dark): the running build (ro.rango.build),
+the update check, each offered build with its "What's new" (fetched from
+the update server next to the OTA), one clear primary action, progress,
+an overflow menu, and a footer for local updates and settings. Dialogs
+from UpdateActionHandler are shown by RangoDialog.
+
+State, actions and dialogs stay LineageOS's: RangoUpdatesHost feeds the
+screen from UpdatesViewModel, UpdateItemStateMapper and
+UpdateActionHandler exactly as UpdatesActionPane does; the download,
+verification and update_engine paths are untouched.
+UpdatesScaffoldContent stays in the file for rebasing.
+---
+ .../updater/UpdatesScaffoldActivity.kt        |   9 +-
+ .../preferences/PreferencesActivity.kt        |   5 +-
+ .../updater/preferences/PreferencesScreen.kt  | 170 +++---
+ .../lineageos/updater/rango/RangoDialog.kt    |  52 ++
+ .../lineageos/updater/rango/RangoModels.kt    |  48 ++
+ .../lineageos/updater/rango/RangoSettings.kt  | 171 ++++++
+ .../org/lineageos/updater/rango/RangoTheme.kt |  82 +++
+ .../updater/rango/RangoUpdatesHost.kt         | 130 +++++
+ .../updater/rango/RangoUpdatesScreen.kt       | 517 ++++++++++++++++++
+ .../org/lineageos/updater/rango/WhatsNew.kt   | 145 +++++
+ app/src/main/res/values/rango_strings.xml     |  38 ++
+ 11 files changed, 1260 insertions(+), 107 deletions(-)
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/RangoDialog.kt
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/RangoModels.kt
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/RangoSettings.kt
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/RangoTheme.kt
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/RangoUpdatesScreen.kt
+ create mode 100644 app/src/main/java/org/lineageos/updater/rango/WhatsNew.kt
+ create mode 100644 app/src/main/res/values/rango_strings.xml
+
+diff --git a/app/src/main/java/org/lineageos/updater/UpdatesScaffoldActivity.kt b/app/src/main/java/org/lineageos/updater/UpdatesScaffoldActivity.kt
+index bb6bc87..3027b5a 100644
+--- a/app/src/main/java/org/lineageos/updater/UpdatesScaffoldActivity.kt
++++ b/app/src/main/java/org/lineageos/updater/UpdatesScaffoldActivity.kt
+@@ -47,6 +47,8 @@ import org.lineageos.updater.data.Update
+ import org.lineageos.updater.data.UpdateStatus
+ import org.lineageos.updater.deviceinfo.DeviceInfoBanner
+ import org.lineageos.updater.preferences.PreferencesActivity
++import org.lineageos.updater.rango.RangoTheme
++import org.lineageos.updater.rango.RangoUpdatesHost
+ import org.lineageos.updater.updates.UpdateList
+ import org.lineageos.updater.updates.action.AlertDialogState
+ import org.lineageos.updater.updates.action.UpdateActionDialog
+@@ -76,12 +78,15 @@ abstract class UpdatesScaffoldActivity : ComponentActivity() {
+             }
+ 
+             CompositionLocalProvider(LocalNavController provides navController) {
+-                SettingsTheme {
++                // lineage-rango: our screen in the ROM's Everforest look (rango/); state, actions
++                // and dialogs are LineageOS's (UpdatesScaffoldContent stays for rebasing)
++                RangoTheme {
+                     val uiState by viewModel.uiState.collectAsState()
+-                    UpdatesScaffoldContent(
++                    RangoUpdatesHost(
+                         uiState = uiState,
+                         updaterController = activeUpdaterController,
+                         controllerStateVersion = controllerStateVersion,
++                        onBack = { finish() },
+                         onRefreshClick = { onRefreshClick() },
+                         onLocalUpdateClick = { onLocalUpdateClick() },
+                         onPreferencesClick = {
+diff --git a/app/src/main/java/org/lineageos/updater/preferences/PreferencesActivity.kt b/app/src/main/java/org/lineageos/updater/preferences/PreferencesActivity.kt
+index 3d5573b..1e77988 100644
+--- a/app/src/main/java/org/lineageos/updater/preferences/PreferencesActivity.kt
++++ b/app/src/main/java/org/lineageos/updater/preferences/PreferencesActivity.kt
+@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
+ import com.android.settingslib.spa.framework.compose.LocalNavController
+ import com.android.settingslib.spa.framework.compose.NavControllerWrapper
+ import com.android.settingslib.spa.framework.theme.SettingsTheme
++import org.lineageos.updater.rango.RangoTheme
+ 
+ class PreferencesActivity : ComponentActivity() {
+ 
+@@ -28,8 +29,8 @@ class PreferencesActivity : ComponentActivity() {
+                 }
+             }
+             CompositionLocalProvider(LocalNavController provides navController) {
+-                SettingsTheme {
+-                    PreferencesScreen()
++                RangoTheme {   // lineage-rango
++                    PreferencesScreen(onBack = { onBackPressedDispatcher.onBackPressed() })
+                 }
+             }
+         }
+diff --git a/app/src/main/java/org/lineageos/updater/preferences/PreferencesScreen.kt b/app/src/main/java/org/lineageos/updater/preferences/PreferencesScreen.kt
+index 4f3a2a4..2a15b6f 100644
+--- a/app/src/main/java/org/lineageos/updater/preferences/PreferencesScreen.kt
++++ b/app/src/main/java/org/lineageos/updater/preferences/PreferencesScreen.kt
+@@ -15,31 +15,30 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+-import com.android.settingslib.spa.widget.preference.ListPreference
+-import com.android.settingslib.spa.widget.preference.ListPreferenceModel
+-import com.android.settingslib.spa.widget.preference.ListPreferenceOption
+-import com.android.settingslib.spa.widget.preference.SwitchPreference
+-import com.android.settingslib.spa.widget.preference.SwitchPreferenceModel
+-import com.android.settingslib.spa.widget.scaffold.RegularScaffold
+-import com.android.settingslib.spa.widget.ui.Category
+ import kotlinx.coroutines.launch
+ import org.lineageos.updater.R
+ import org.lineageos.updater.UpdaterApplication
+ import org.lineageos.updater.data.CheckInterval
++import org.lineageos.updater.rango.RangoChoice
++import org.lineageos.updater.rango.RangoDivider
++import org.lineageos.updater.rango.RangoSection
++import org.lineageos.updater.rango.RangoSettingsPage
++import org.lineageos.updater.rango.RangoSwitch
+ import org.lineageos.updater.data.UserPreferencesRepository
+ import org.lineageos.updater.deviceinfo.DeviceInfoUtils
+ import org.lineageos.updater.util.BatteryMonitor
+ import java.io.File
+ 
+ @Composable
+-fun PreferencesScreen() {
++fun PreferencesScreen(onBack: () -> Unit = {}) {
+     val context = LocalContext.current
+     val application = remember(context) { context.applicationContext as UpdaterApplication }
+     val repository = application.userPreferencesRepository
+     val batteryMonitor = application.batteryMonitor
+     val isABDevice = remember { DeviceInfoUtils.isABDevice }
+     val showRecoveryUpdate = remember { installRecoveryScriptExists() }
+-    RegularScaffold(title = stringResource(R.string.display_name)) {
++    // lineage-rango: same settings and repository calls, drawn with our widgets (rango/RangoSettings.kt)
++    RangoSettingsPage(title = stringResource(R.string.rango_settings), onBack = onBack) {
+         PreferencesContent(repository, batteryMonitor, isABDevice, showRecoveryUpdate)
+     }
+ }
+@@ -65,112 +64,77 @@ private fun PreferencesContent(
+     val periodicCheckEnabled by repository.periodicCheckEnabledFlow.collectAsStateWithLifecycle(true)
+     var recoveryUpdateEnabled by remember { mutableStateOf(repository.getRecoveryUpdateEnabled()) }
+ 
+-    val autoUpdatesCheckSummary = stringResource(R.string.menu_auto_updates_check_summary)
+-    val autoDeleteUpdatesSummary = stringResource(R.string.menu_auto_delete_updates_summary)
+-    val streamUpdatesSummary = stringResource(R.string.menu_stream_updates_summary)
+-    val meteredNetworkWarningSummary = stringResource(R.string.menu_metered_network_warning_summary)
+-    val abPerfModeSummary = stringResource(R.string.menu_ab_perf_mode_summary)
+-    val abPerfModeChargingSummary = stringResource(R.string.menu_ab_perf_mode_summary_charging)
+-    val updateRecoverySummary = stringResource(R.string.menu_update_recovery_summary)
+-    val selectedCheckInterval = remember(checkInterval) {
+-        object : IntState {
+-            override val intValue = checkInterval.ordinal
+-        }
+-    }
+-
+-    Category(title = stringResource(R.string.pref_category_background_sync)) {
+-        SwitchPreference(object : SwitchPreferenceModel {
+-            override val title = stringResource(R.string.menu_auto_updates_check)
+-            override val summary = { autoUpdatesCheckSummary }
+-            override val checked = { periodicCheckEnabled }
+-            override val onCheckedChange: (Boolean) -> Unit = { value ->
+-                coroutineScope.launch { repository.setPeriodicCheckEnabled(value) }
+-            }
+-        })
+-
+-        ListPreference(object : ListPreferenceModel {
+-            override val title = stringResource(R.string.menu_auto_updates_check_interval)
+-            override val enabled = { periodicCheckEnabled }
+-            override val options = listOf(
+-                ListPreferenceOption(
+-                    id = CheckInterval.DAILY.ordinal,
+-                    text = stringResource(R.string.time_unit_day),
+-                ),
+-                ListPreferenceOption(
+-                    id = CheckInterval.WEEKLY.ordinal,
+-                    text = stringResource(R.string.time_unit_week),
+-                ),
+-                ListPreferenceOption(
+-                    id = CheckInterval.MONTHLY.ordinal,
+-                    text = stringResource(R.string.time_unit_month),
+-                ),
+-            )
+-            override val selectedId = selectedCheckInterval
+-            override val onIdSelected: (Int) -> Unit = { id ->
++    RangoSection(title = stringResource(R.string.pref_category_background_sync)) {
++        RangoSwitch(
++            title = stringResource(R.string.menu_auto_updates_check),
++            summary = stringResource(R.string.menu_auto_updates_check_summary),
++            checked = periodicCheckEnabled,
++            onCheckedChange = { value -> coroutineScope.launch { repository.setPeriodicCheckEnabled(value) } },
++        )
++        RangoDivider()
++        RangoChoice(
++            title = stringResource(R.string.menu_auto_updates_check_interval),
++            options = listOf(
++                CheckInterval.DAILY.ordinal to stringResource(R.string.time_unit_day),
++                CheckInterval.WEEKLY.ordinal to stringResource(R.string.time_unit_week),
++                CheckInterval.MONTHLY.ordinal to stringResource(R.string.time_unit_month),
++            ),
++            selected = checkInterval.ordinal,
++            enabled = periodicCheckEnabled,
++            onSelect = { id ->
+                 val interval = CheckInterval.entries.getOrElse(id) { CheckInterval.default }
+                 coroutineScope.launch { repository.setCheckInterval(interval) }
+-            }
+-        })
++            },
++        )
+     }
+ 
+-    Category(title = stringResource(R.string.pref_category_download_install)) {
++    RangoSection(title = stringResource(R.string.pref_category_download_install)) {
+         if (isABDevice) {
+-            SwitchPreference(object : SwitchPreferenceModel {
+-                override val title = stringResource(R.string.menu_stream_updates)
+-                override val summary = { streamUpdatesSummary }
+-                override val checked = { streamUpdates }
+-                override val onCheckedChange: (Boolean) -> Unit = { value ->
+-                    coroutineScope.launch { repository.setStreamUpdates(value) }
+-                }
+-            })
++            RangoSwitch(
++                title = stringResource(R.string.menu_stream_updates),
++                summary = stringResource(R.string.menu_stream_updates_summary),
++                checked = streamUpdates,
++                onCheckedChange = { value -> coroutineScope.launch { repository.setStreamUpdates(value) } },
++            )
+         } else {
+-            SwitchPreference(object : SwitchPreferenceModel {
+-                override val title = stringResource(R.string.menu_auto_delete_updates)
+-                override val summary = { autoDeleteUpdatesSummary }
+-                override val checked = { autoDelete }
+-                override val onCheckedChange: (Boolean) -> Unit = { value ->
+-                    coroutineScope.launch { repository.setAutoDelete(value) }
+-                }
+-            })
++            RangoSwitch(
++                title = stringResource(R.string.menu_auto_delete_updates),
++                summary = stringResource(R.string.menu_auto_delete_updates_summary),
++                checked = autoDelete,
++                onCheckedChange = { value -> coroutineScope.launch { repository.setAutoDelete(value) } },
++            )
+         }
+-
+-        SwitchPreference(object : SwitchPreferenceModel {
+-            override val title = stringResource(R.string.menu_metered_network_warning)
+-            override val summary = { meteredNetworkWarningSummary }
+-            override val checked = { meteredNetworkWarning }
+-            override val onCheckedChange: (Boolean) -> Unit = { value ->
+-                coroutineScope.launch { repository.setMeteredNetworkWarning(value) }
+-            }
+-        })
+-
++        RangoDivider()
++        RangoSwitch(
++            title = stringResource(R.string.menu_metered_network_warning),
++            summary = stringResource(R.string.menu_metered_network_warning_summary),
++            checked = meteredNetworkWarning,
++            onCheckedChange = { value -> coroutineScope.launch { repository.setMeteredNetworkWarning(value) } },
++        )
+         if (isABDevice) {
+-            SwitchPreference(object : SwitchPreferenceModel {
+-                override val title = stringResource(R.string.menu_ab_perf_mode)
+-                override val summary = {
+-                    if (batteryState.isAcCharging) {
+-                        abPerfModeChargingSummary
+-                    } else {
+-                        abPerfModeSummary
+-                    }
+-                }
+-                override val changeable = { !batteryState.isAcCharging }
+-                override val checked = { batteryState.isAcCharging || abPerfMode }
+-                override val onCheckedChange: (Boolean) -> Unit = { value ->
+-                    coroutineScope.launch { repository.setAbPerfMode(value) }
+-                }
+-            })
++            RangoDivider()
++            RangoSwitch(
++                title = stringResource(R.string.menu_ab_perf_mode),
++                summary = stringResource(
++                    if (batteryState.isAcCharging) R.string.menu_ab_perf_mode_summary_charging
++                    else R.string.menu_ab_perf_mode_summary
++                ),
++                checked = batteryState.isAcCharging || abPerfMode,
++                enabled = !batteryState.isAcCharging,
++                onCheckedChange = { value -> coroutineScope.launch { repository.setAbPerfMode(value) } },
++            )
+         }
+-
+         if (showRecoveryUpdate) {
+-            SwitchPreference(object : SwitchPreferenceModel {
+-                override val title = stringResource(R.string.menu_update_recovery)
+-                override val summary = { updateRecoverySummary }
+-                override val checked = { recoveryUpdateEnabled }
+-                override val onCheckedChange: (Boolean) -> Unit = { value ->
++            RangoDivider()
++            RangoSwitch(
++                title = stringResource(R.string.menu_update_recovery),
++                summary = stringResource(R.string.menu_update_recovery_summary),
++                checked = recoveryUpdateEnabled,
++                onCheckedChange = { value ->
+                     recoveryUpdateEnabled = value
+                     repository.setRecoveryUpdateEnabled(value)
+-                }
+-            })
++                },
++            )
+         }
+     }
+ }
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoDialog.kt b/app/src/main/java/org/lineageos/updater/rango/RangoDialog.kt
+new file mode 100644
+index 0000000..48f1e36
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoDialog.kt
+@@ -0,0 +1,52 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.AnnotatedString
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++
++/**
++ * The confirmations UpdateActionHandler asks for (install, cancel, delete, …) in our colours;
++ * same contract as LineageOS's UpdateActionDialog (plain parameters so the preview can show it).
++ */
++@Composable
++fun RangoDialog(
++    title: String,
++    text: AnnotatedString,
++    showDismiss: Boolean,
++    onConfirm: () -> Unit,
++    onDismiss: () -> Unit,
++) {
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        shape = RoundedCornerShape(24.dp),
++        containerColor = Everforest.bgCard,
++        titleContentColor = Everforest.fg,
++        textContentColor = Everforest.fg,
++        title = { Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) },
++        text = { Text(text, fontSize = 14.sp) },
++        confirmButton = {
++            TextButton(onClick = { onDismiss(); onConfirm() }) {
++                Text(stringResource(android.R.string.ok), color = Everforest.green, fontWeight = FontWeight.SemiBold)
++            }
++        },
++        dismissButton = if (showDismiss) {
++            {
++                TextButton(onClick = onDismiss) {
++                    Text(stringResource(android.R.string.cancel), color = Everforest.grey)
++                }
++            }
++        } else null,
++    )
++}
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoModels.kt b/app/src/main/java/org/lineageos/updater/rango/RangoModels.kt
+new file mode 100644
+index 0000000..3fa9721
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoModels.kt
+@@ -0,0 +1,48 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import org.lineageos.updater.updates.state.UpdateItemState
++
++/** The build running now (ro.rango.build + LineageOS/Android props). */
++data class RangoBuild(
++    val number: Int?,
++    val lineageVersion: String,
++    val androidVersion: String,
++    val builtOn: String,
++    val securityPatch: String,
++)
++
++enum class RangoCheckState { IDLE, CHECKING, NO_INTERNET, ERROR }
++
++data class RangoCheck(
++    val state: RangoCheckState,
++    val lastChecked: Long,
++    val canCheck: Boolean,
++)
++
++/** One build the Updater knows about, with what our screen adds to LineageOS's item state. */
++data class RangoOffer(
++    val item: UpdateItemState,
++    val buildNumber: Int?,
++    /** the build's "What's new" next to its OTA on the update server (publish-update.sh) */
++    val whatsNewUrl: String?,
++    /** picked with "Install from a file" (Update.LOCAL_ID) — item.isLocal only means downloaded */
++    val isLocalFile: Boolean,
++)
++
++object RangoNames {
++    private val buildNo = Regex("""-build(\d+)-""")
++
++    /** lineage-rango-2026-12-07-build30-ota.zip → 30 */
++    fun buildNumber(name: String?): Int? =
++        name?.let { buildNo.find(it)?.groupValues?.get(1)?.toIntOrNull() }
++
++    /** …/lineage-rango-2026-12-07-build30-ota.zip → …/lineage-rango-2026-12-07-build30-ota.md */
++    fun whatsNewUrl(downloadUrl: String?): String? =
++        downloadUrl?.takeIf { it.startsWith("https://") && it.endsWith(".zip") }
++            ?.removeSuffix(".zip")?.plus(".md")
++}
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoSettings.kt b/app/src/main/java/org/lineageos/updater/rango/RangoSettings.kt
+new file mode 100644
+index 0000000..92c406a
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoSettings.kt
+@@ -0,0 +1,171 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.ColumnScope
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.safeDrawing
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.widthIn
++import androidx.compose.foundation.layout.windowInsetsPadding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.outlined.ArrowBack
++import androidx.compose.material3.HorizontalDivider
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.Switch
++import androidx.compose.material3.SwitchDefaults
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import org.lineageos.updater.R
++
++/** Settings page in the ROM's look: back arrow + title, then sections of rows on cards. */
++@Composable
++fun RangoSettingsPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
++    Box(
++        Modifier
++            .fillMaxSize()
++            .background(Everforest.bg)
++            .windowInsetsPadding(WindowInsets.safeDrawing),
++        contentAlignment = Alignment.TopCenter,
++    ) {
++        Column(
++            Modifier
++                .widthIn(max = 640.dp)
++                .fillMaxWidth()
++                .verticalScroll(rememberScrollState())
++                .padding(horizontal = 16.dp, vertical = 8.dp),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                IconButton(onClick = onBack) {
++                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.rango_back), tint = Everforest.fg)
++                }
++                Text(title, color = Everforest.fg, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
++            }
++            content()
++            Spacer(Modifier.height(16.dp))
++        }
++    }
++}
++
++@Composable
++fun RangoSection(title: String, content: @Composable ColumnScope.() -> Unit) {
++    Column {
++        Text(
++            title,
++            color = Everforest.green,
++            fontSize = 14.sp,
++            fontWeight = FontWeight.SemiBold,
++            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
++        )
++        Column(
++            Modifier
++                .fillMaxWidth()
++                .clip(RoundedCornerShape(18.dp))
++                .background(Everforest.bgCard),
++            content = content,
++        )
++    }
++}
++
++@Composable
++fun RangoDivider() = HorizontalDivider(color = Everforest.bg, thickness = 2.dp)
++
++@Composable
++fun RangoSwitch(
++    title: String,
++    summary: String,
++    checked: Boolean,
++    onCheckedChange: (Boolean) -> Unit,
++    enabled: Boolean = true,
++) {
++    Row(
++        Modifier
++            .fillMaxWidth()
++            .clickable(enabled = enabled) { onCheckedChange(!checked) }
++            .padding(horizontal = 16.dp, vertical = 12.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Column(Modifier.weight(1f)) {
++            Text(title, color = if (enabled) Everforest.fg else Everforest.grey, fontSize = 16.sp)
++            if (summary.isNotEmpty()) Text(summary, color = Everforest.grey, fontSize = 13.sp, lineHeight = 17.sp)
++        }
++        Spacer(Modifier.size(12.dp))
++        Switch(
++            checked = checked,
++            onCheckedChange = onCheckedChange,
++            enabled = enabled,
++            colors = SwitchDefaults.colors(
++                checkedThumbColor = Everforest.bg,
++                checkedTrackColor = Everforest.green,
++                checkedBorderColor = Everforest.green,
++                uncheckedThumbColor = Everforest.grey,
++                uncheckedTrackColor = Everforest.bgRaised,
++                uncheckedBorderColor = Everforest.line,
++                disabledCheckedTrackColor = Everforest.bgRaised,
++                disabledCheckedThumbColor = Everforest.grey,
++            ),
++        )
++    }
++}
++
++/** a row of chips: one option selected (green outline, like Bench's filter chips) */
++@Composable
++fun RangoChoice(
++    title: String,
++    options: List<Pair<Int, String>>,
++    selected: Int,
++    onSelect: (Int) -> Unit,
++    enabled: Boolean = true,
++) {
++    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
++        Text(title, color = if (enabled) Everforest.fg else Everforest.grey, fontSize = 16.sp)
++        Spacer(Modifier.height(8.dp))
++        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            options.forEach { (id, label) ->
++                val on = id == selected
++                Text(
++                    label,
++                    color = when { !enabled -> Everforest.grey; on -> Everforest.green; else -> Everforest.fg },
++                    fontSize = 14.sp,
++                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
++                    modifier = Modifier
++                        .clip(RoundedCornerShape(16.dp))
++                        .background(if (on) Everforest.bgRaised else Everforest.bg)
++                        .then(
++                            if (on) Modifier.border(1.5.dp, if (enabled) Everforest.green else Everforest.grey, RoundedCornerShape(16.dp))
++                            else Modifier
++                        )
++                        .clickable(enabled = enabled) { onSelect(id) }
++                        .padding(horizontal = 14.dp, vertical = 7.dp),
++                )
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoTheme.kt b/app/src/main/java/org/lineageos/updater/rango/RangoTheme.kt
+new file mode 100644
+index 0000000..77dd86a
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoTheme.kt
+@@ -0,0 +1,82 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project, lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Shapes
++import androidx.compose.material3.darkColorScheme
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++
++/**
++ * Everforest dark — the same palette as the ROM's own apps (art feed, Bench, Workstation,
++ * Read with Claude, Messaging). Always dark, independent of the wallpaper colours.
++ */
++object Everforest {
++    val bg = Color(0xFF2D353B)
++    val bgCard = Color(0xFF343F44)
++    val bgRaised = Color(0xFF3D484D)
++    val bgDim = Color(0xFF272E33)
++    val line = Color(0xFF475258)
++    val fg = Color(0xFFD3C6AA)
++    val grey = Color(0xFF859289)
++    val green = Color(0xFFA7C080)
++    val aqua = Color(0xFF83C092)
++    val yellow = Color(0xFFDBBC7F)
++    val red = Color(0xFFE67E80)
++    val blue = Color(0xFF7FBBB3)
++}
++
++private val scheme = darkColorScheme(
++    primary = Everforest.green,
++    onPrimary = Everforest.bg,
++    primaryContainer = Everforest.bgRaised,
++    onPrimaryContainer = Everforest.green,
++    secondary = Everforest.aqua,
++    onSecondary = Everforest.bg,
++    secondaryContainer = Everforest.bgRaised,
++    onSecondaryContainer = Everforest.fg,
++    tertiary = Everforest.blue,
++    onTertiary = Everforest.bg,
++    background = Everforest.bg,
++    onBackground = Everforest.fg,
++    surface = Everforest.bg,
++    onSurface = Everforest.fg,
++    surfaceVariant = Everforest.bgCard,
++    onSurfaceVariant = Everforest.grey,
++    surfaceBright = Everforest.bgCard,
++    surfaceDim = Everforest.bgDim,
++    surfaceContainerLowest = Everforest.bgDim,
++    surfaceContainerLow = Everforest.bg,
++    surfaceContainer = Everforest.bgCard,
++    surfaceContainerHigh = Everforest.bgCard,
++    surfaceContainerHighest = Everforest.bgRaised,
++    outline = Everforest.grey,
++    outlineVariant = Everforest.line,
++    error = Everforest.red,
++    onError = Everforest.bg,
++    errorContainer = Everforest.bgRaised,
++    onErrorContainer = Everforest.red,
++    inverseSurface = Everforest.fg,
++    inverseOnSurface = Everforest.bg,
++    inversePrimary = Everforest.green,
++    scrim = Color.Black,
++)
++
++private val shapes = Shapes(
++    extraSmall = RoundedCornerShape(8.dp),
++    small = RoundedCornerShape(12.dp),
++    medium = RoundedCornerShape(16.dp),
++    large = RoundedCornerShape(18.dp),
++    extraLarge = RoundedCornerShape(24.dp),
++)
++
++@Composable
++fun RangoTheme(content: @Composable () -> Unit) {
++    MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
++}
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt b/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt
+new file mode 100644
+index 0000000..9521885
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt
+@@ -0,0 +1,130 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import android.os.SystemProperties
++import android.text.format.DateFormat
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import org.lineageos.updater.R
++import org.lineageos.updater.UpdaterApplication
++import org.lineageos.updater.UpdatesScaffoldActivity
++import org.lineageos.updater.UpdatesViewModel
++import org.lineageos.updater.controller.UpdaterController
++import org.lineageos.updater.data.Update
++import org.lineageos.updater.data.UpdateStatus
++import org.lineageos.updater.deviceinfo.DeviceInfoUtils
++import org.lineageos.updater.updates.action.AlertDialogState
++import org.lineageos.updater.updates.action.UpdateActionHandler
++import org.lineageos.updater.updates.state.UpdateItemStateMapper
++import org.lineageos.updater.updatescheck.UpdatesCheckState
++import java.util.Date
++
++/**
++ * Feeds RangoUpdatesScreen from the Updater's own state, exactly as LineageOS's
++ * UpdatesActionPane does (same mapper, same action handler, same controller calls).
++ */
++@Composable
++fun RangoUpdatesHost(
++    uiState: UpdatesViewModel.UiState,
++    updaterController: UpdaterController?,
++    controllerStateVersion: Int,
++    onBack: () -> Unit,
++    onRefreshClick: () -> Unit,
++    onLocalUpdateClick: () -> Unit,
++    onPreferencesClick: () -> Unit,
++    onControllerStateChanged: () -> Unit,
++) {
++    val context = LocalContext.current
++    val activity = context as UpdatesScaffoldActivity
++    val app = context.applicationContext as UpdaterApplication
++    val networkMonitor = remember { app.networkMonitor }
++    val networkState by networkMonitor.networkState.collectAsState(initial = networkMonitor.currentNetworkState)
++    val streamUpdatesEnabled by app.userPreferencesRepository.streamUpdatesFlow.collectAsState(initial = true)
++
++    val dialog = remember { mutableStateOf<AlertDialogState?>(null) }
++    dialog.value?.let { d ->
++        RangoDialog(d.title, d.text, d.showDismiss, d.onConfirm, onDismiss = { dialog.value = null })
++    }
++
++    val offers = remember(uiState.updates, updaterController, networkState, streamUpdatesEnabled, controllerStateVersion) {
++        val controller = updaterController ?: return@remember emptyList()
++        val mapper = UpdateItemStateMapper(context, controller, streamUpdatesEnabled)
++        uiState.updates.mapNotNull { u ->
++            controller.getUpdate(u.downloadId)?.let { live ->
++                RangoOffer(
++                    item = mapper.map(live, networkState),
++                    buildNumber = RangoNames.buildNumber(live.name),
++                    whatsNewUrl = RangoNames.whatsNewUrl(live.downloadUrl),
++                    isLocalFile = live.downloadId == Update.LOCAL_ID,
++                )
++            }
++        }
++    }
++    val actionHandler = remember(updaterController) {
++        updaterController?.let {
++            UpdateActionHandler(
++                activity = activity,
++                updaterController = it,
++                exportUpdate = { u -> activity.exportUpdate(u) },
++                showDialog = { d -> dialog.value = d },
++            )
++        }
++    }
++
++    val m = uiState.updatesCheckModel
++    RangoUpdatesScreen(
++        title = titleFor(uiState.updates),
++        current = remember { currentBuild(context) },
++        check = RangoCheck(
++            state = when (m.state) {
++                UpdatesCheckState.Checking -> RangoCheckState.CHECKING
++                UpdatesCheckState.NoInternet -> RangoCheckState.NO_INTERNET
++                UpdatesCheckState.Error -> RangoCheckState.ERROR
++                UpdatesCheckState.Idle -> RangoCheckState.IDLE
++            },
++            lastChecked = m.lastCheckedTimestamp,
++            canCheck = m.canCheckForUpdates,
++        ),
++        offers = offers,
++        onBack = onBack,
++        onCheck = onRefreshClick,
++        onAction = { action, downloadId ->
++            val controller = updaterController ?: return@RangoUpdatesScreen
++            val update = controller.getUpdate(downloadId) ?: return@RangoUpdatesScreen
++            actionHandler?.perform(action, update)
++            onControllerStateChanged()
++        },
++        onLocalUpdate = onLocalUpdateClick,
++        onPreferences = onPreferencesClick,
++    )
++}
++
++private fun currentBuild(context: android.content.Context): RangoBuild {
++    val utc = DeviceInfoUtils.buildDateTimestamp
++    return RangoBuild(
++        number = SystemProperties.get("ro.rango.build", "").toIntOrNull(),
++        lineageVersion = DeviceInfoUtils.buildVersion,
++        androidVersion = DeviceInfoUtils.androidVersion,
++        builtOn = if (utc > 0) DateFormat.getMediumDateFormat(context).format(Date(utc * 1000)) else "",
++        securityPatch = DeviceInfoUtils.buildSecurityPatch,
++    )
++}
++
++/** same choice as LineageOS's getTitleForUpdateStatus */
++@Composable
++private fun titleFor(updates: List<Update>): String = when {
++    updates.any { it.status == UpdateStatus.UPDATED_NEED_REBOOT } -> stringResource(R.string.installing_update_finished)
++    updates.any { it.status == UpdateStatus.INSTALLATION_FAILED } -> stringResource(R.string.installing_update_error)
++    updates.any { it.status == UpdateStatus.INSTALLING || it.status == UpdateStatus.INSTALLATION_SUSPENDED } ->
++        stringResource(R.string.installing_update)
++    else -> stringResource(R.string.rango_title)
++}
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesScreen.kt b/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesScreen.kt
+new file mode 100644
+index 0000000..7afe5f4
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesScreen.kt
+@@ -0,0 +1,517 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import android.text.format.DateUtils
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.animateContentSize
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.safeDrawing
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.widthIn
++import androidx.compose.foundation.layout.windowInsetsPadding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.outlined.ArrowBack
++import androidx.compose.material.icons.outlined.Archive
++import androidx.compose.material.icons.outlined.CheckCircle
++import androidx.compose.material.icons.outlined.CloudDownload
++import androidx.compose.material.icons.outlined.FolderOpen
++import androidx.compose.material.icons.outlined.MoreVert
++import androidx.compose.material.icons.outlined.Pause
++import androidx.compose.material.icons.outlined.PlayArrow
++import androidx.compose.material.icons.outlined.Settings
++import androidx.compose.material.icons.outlined.WifiOff
++import androidx.compose.material3.Button
++import androidx.compose.material3.ButtonDefaults
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.HorizontalDivider
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.LinearProgressIndicator
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import org.lineageos.updater.R
++import org.lineageos.updater.updates.action.UpdateAction
++import org.lineageos.updater.updates.action.UpdateActionType
++import org.lineageos.updater.updates.state.ProgressState
++
++private val Card = RoundedCornerShape(18.dp)
++private val Pill = RoundedCornerShape(18.dp)
++
++/**
++ * The ROM's update screen: what runs now, the update check, each offered build with its
++ * "What's new" and one clear action. All state and actions come from LineageOS's Updater
++ * (UpdateItemStateMapper / UpdateActionHandler) — this file only draws them.
++ */
++@Composable
++fun RangoUpdatesScreen(
++    title: String,
++    current: RangoBuild,
++    check: RangoCheck,
++    offers: List<RangoOffer>,
++    onBack: () -> Unit,
++    onCheck: () -> Unit,
++    onAction: (UpdateAction, String) -> Unit,
++    onLocalUpdate: () -> Unit,
++    onPreferences: () -> Unit,
++) {
++    Box(
++        Modifier
++            .fillMaxSize()
++            .background(Everforest.bg)
++            .windowInsetsPadding(WindowInsets.safeDrawing),
++        contentAlignment = Alignment.TopCenter,
++    ) {
++        Column(
++            Modifier
++                .widthIn(max = 640.dp)
++                .fillMaxWidth()
++                .verticalScroll(rememberScrollState())
++                .padding(horizontal = 16.dp, vertical = 8.dp),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++            TopBar(title, onBack)
++            CurrentBuildCard(current)
++            CheckCard(check, onCheck)
++            Offers(offers, check, onAction)
++            FooterCard(onLocalUpdate, onPreferences)
++            Text(
++                stringResource(R.string.rango_signed_note),
++                color = Everforest.grey,
++                fontSize = 12.sp,
++                lineHeight = 16.sp,
++                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
++            )
++            Spacer(Modifier.height(16.dp))
++        }
++    }
++}
++
++@Composable
++private fun TopBar(title: String, onBack: () -> Unit) {
++    Row(verticalAlignment = Alignment.CenterVertically) {
++        IconButton(onClick = onBack) {
++            Icon(
++                Icons.AutoMirrored.Outlined.ArrowBack,
++                contentDescription = stringResource(R.string.rango_back),
++                tint = Everforest.fg,
++            )
++        }
++        Text(title, color = Everforest.fg, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
++    }
++}
++
++@Composable
++private fun CurrentBuildCard(b: RangoBuild) {
++    CardBox {
++        Text(stringResource(R.string.rango_this_phone), color = Everforest.grey, fontSize = 13.sp)
++        Text(
++            b.number?.let { stringResource(R.string.rango_build_n, it) }
++                ?: stringResource(R.string.rango_build_unknown),
++            color = Everforest.green,
++            fontSize = 30.sp,
++            fontWeight = FontWeight.SemiBold,
++        )
++        Spacer(Modifier.height(2.dp))
++        Text(stringResource(R.string.rango_versions, b.lineageVersion, b.androidVersion), color = Everforest.fg, fontSize = 14.sp)
++        if (b.builtOn.isNotEmpty()) {
++            Text(stringResource(R.string.rango_built_on, b.builtOn), color = Everforest.grey, fontSize = 13.sp)
++        }
++        if (b.securityPatch.isNotEmpty()) {
++            Text(stringResource(R.string.rango_patch, b.securityPatch), color = Everforest.grey, fontSize = 13.sp)
++        }
++    }
++}
++
++@Composable
++private fun CheckCard(check: RangoCheck, onCheck: () -> Unit) {
++    CardBox {
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Column(Modifier.weight(1f)) {
++                val (text, color) = when (check.state) {
++                    RangoCheckState.CHECKING -> stringResource(R.string.rango_checking) to Everforest.fg
++                    RangoCheckState.NO_INTERNET -> stringResource(R.string.rango_no_internet) to Everforest.yellow
++                    RangoCheckState.ERROR -> stringResource(R.string.rango_check_failed) to Everforest.red
++                    RangoCheckState.IDLE -> if (check.lastChecked > 0) {
++                        stringResource(
++                            R.string.rango_last_checked,
++                            DateUtils.getRelativeTimeSpanString(
++                                check.lastChecked, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
++                            ).toString().replaceFirstChar { it.lowercase() },
++                        ) to Everforest.grey
++                    } else {
++                        stringResource(R.string.rango_never_checked) to Everforest.grey
++                    }
++                }
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    when (check.state) {
++                        RangoCheckState.CHECKING -> {
++                            CircularProgressIndicator(Modifier.size(16.dp), color = Everforest.green, strokeWidth = 2.dp)
++                            Spacer(Modifier.size(10.dp))
++                        }
++                        RangoCheckState.NO_INTERNET -> {
++                            Icon(Icons.Outlined.WifiOff, null, tint = Everforest.yellow, modifier = Modifier.size(18.dp))
++                            Spacer(Modifier.size(8.dp))
++                        }
++                        else -> Unit
++                    }
++                    Text(text, color = color, fontSize = 14.sp, lineHeight = 19.sp)
++                }
++            }
++            Spacer(Modifier.size(12.dp))
++            QuietButton(
++                stringResource(R.string.rango_check_now),
++                enabled = check.canCheck && check.state != RangoCheckState.CHECKING,
++                onClick = onCheck,
++            )
++        }
++    }
++}
++
++@Composable
++private fun Offers(offers: List<RangoOffer>, check: RangoCheck, onAction: (UpdateAction, String) -> Unit) {
++    if (offers.isEmpty()) {
++        if (check.state == RangoCheckState.IDLE && check.lastChecked > 0) UpToDateCard()
++        return
++    }
++    var showOlder by rememberSaveable { mutableStateOf(false) }
++    val active = offers.filter { it.item.progress != null }
++    val always = (listOf(offers.first()) + active).distinctBy { it.item.downloadId }
++    val older = offers.filter { o -> always.none { it.item.downloadId == o.item.downloadId } }
++
++    always.forEachIndexed { i, o -> OfferCard(o, newest = i == 0, onAction = onAction) }
++    if (older.isNotEmpty()) {
++        Text(
++            if (showOlder) stringResource(R.string.rango_hide_older)
++            else stringResource(R.string.rango_older, older.size),
++            color = Everforest.green,
++            fontSize = 14.sp,
++            fontWeight = FontWeight.Medium,
++            modifier = Modifier
++                .clip(Pill)
++                .clickable { showOlder = !showOlder }
++                .padding(horizontal = 10.dp, vertical = 8.dp),
++        )
++        AnimatedVisibility(showOlder) {
++            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                older.forEach { OfferCard(it, newest = false, onAction = onAction) }
++            }
++        }
++    }
++}
++
++@Composable
++private fun UpToDateCard() {
++    CardBox {
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Icon(Icons.Outlined.CheckCircle, null, tint = Everforest.green, modifier = Modifier.size(28.dp))
++            Spacer(Modifier.size(12.dp))
++            Column {
++                Text(stringResource(R.string.rango_up_to_date), color = Everforest.fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
++                Text(stringResource(R.string.rango_up_to_date_detail), color = Everforest.grey, fontSize = 13.sp)
++            }
++        }
++    }
++}
++
++@Composable
++private fun OfferCard(o: RangoOffer, newest: Boolean, onAction: (UpdateAction, String) -> Unit) {
++    val context = LocalContext.current
++    val s = o.item
++    val act: (UpdateAction) -> Unit = { onAction(it, s.downloadId) }
++    CardBox(highlight = newest && s.progress == null) {
++        // header: icon, "Build 30" / "Update file", date
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Icon(
++                if (s.isLocal) Icons.Outlined.Archive else Icons.Outlined.CloudDownload,   // isLocal = downloaded
++                null,
++                tint = Everforest.green,
++                modifier = Modifier.size(22.dp),
++            )
++            Spacer(Modifier.size(10.dp))
++            Column(Modifier.weight(1f)) {
++                Text(
++                    when {
++                        o.buildNumber != null -> stringResource(R.string.rango_build_n, o.buildNumber)
++                        o.isLocalFile -> stringResource(R.string.rango_local_file)
++                        else -> stringResource(R.string.rango_new_build)
++                    },
++                    color = Everforest.fg,
++                    fontSize = 20.sp,
++                    fontWeight = FontWeight.SemiBold,
++                )
++                Text(
++                    listOf(s.buildDate, s.buildVersion).filter { it.isNotEmpty() }.joinToString(" · "),
++                    color = Everforest.grey,
++                    fontSize = 13.sp,
++                )
++            }
++        }
++        if (s.status.isNotEmpty()) {
++            Text(s.status, color = Everforest.aqua, fontSize = 14.sp, fontWeight = FontWeight.Medium)
++        }
++
++        when (val p = s.progress) {
++            is ProgressState.Determinate -> {
++                Row(verticalAlignment = Alignment.Bottom) {
++                    Text("${p.percent.toInt()}%", color = Everforest.fg, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
++                    Spacer(Modifier.size(8.dp))
++                    Text(p.downloadedSize, color = Everforest.grey, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(bottom = 4.dp))
++                    Text(p.eta, color = Everforest.grey, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
++                }
++                LinearProgressIndicator(
++                    progress = { p.percent / 100f },
++                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(Pill),
++                    color = Everforest.green,
++                    trackColor = Everforest.bgRaised,
++                    strokeCap = StrokeCap.Round,
++                    gapSize = 0.dp,
++                    drawStopIndicator = {},
++                )
++            }
++            ProgressState.Indeterminate -> LinearProgressIndicator(
++                modifier = Modifier.fillMaxWidth().height(6.dp).clip(Pill),
++                color = Everforest.green,
++                trackColor = Everforest.bgRaised,
++                strokeCap = StrokeCap.Round,
++            )
++            null -> {
++                val facts = buildList {
++                    if (s.fileSize.isNotEmpty()) add(s.fileSize)
++                    if (s.securityUpdate.isNotEmpty()) add(stringResource(R.string.rango_patch, s.securityUpdate))
++                    if (s.androidUpdateInfo.isNotEmpty()) add(s.androidUpdateInfo)
++                }
++                if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = Everforest.grey, fontSize = 13.sp)
++            }
++        }
++
++        if (s.progress == null && s.installNote != 0) {
++            Text(
++                if (s.installNote == R.string.list_major_upgrade_recovery_install) {
++                    stringResource(s.installNote, stringResource(R.string.brand_name))
++                } else {
++                    stringResource(s.installNote)
++                },
++                color = Everforest.grey,
++                fontSize = 12.sp,
++                lineHeight = 16.sp,
++            )
++        }
++
++        Actions(s.actions.primary, s.actions.secondary, s.actions.overflow, act, context)
++
++        if (!o.isLocalFile) WhatsNewSection(o.whatsNewUrl, startExpanded = newest && s.progress == null)
++    }
++}
++
++@Composable
++private fun WhatsNewSection(url: String?, startExpanded: Boolean) {
++    val state = rememberWhatsNew(url)
++    var expanded by rememberSaveable(url) { mutableStateOf(false) }
++    HorizontalDivider(color = Everforest.line, modifier = Modifier.padding(vertical = 4.dp))
++    Text(stringResource(R.string.rango_whats_new), color = Everforest.fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
++    when (state) {
++        WhatsNewState.Loading -> LinearProgressIndicator(
++            modifier = Modifier.fillMaxWidth().height(2.dp),
++            color = Everforest.grey,
++            trackColor = Everforest.bgCard,
++        )
++        WhatsNewState.Missing -> Text(stringResource(R.string.rango_whats_new_missing), color = Everforest.grey, fontSize = 13.sp)
++        is WhatsNewState.Text -> {
++            val total = markdownBlockCount(state.markdown)
++            val collapsedBlocks = if (startExpanded) 6 else 2
++            Column(Modifier.animateContentSize()) {
++                MarkdownText(state.markdown, maxBlocks = if (expanded) Int.MAX_VALUE else collapsedBlocks)
++            }
++            if (total > collapsedBlocks) {
++                Text(
++                    stringResource(if (expanded) R.string.rango_show_less else R.string.rango_show_all),
++                    color = Everforest.green,
++                    fontSize = 14.sp,
++                    fontWeight = FontWeight.Medium,
++                    modifier = Modifier
++                        .clip(Pill)
++                        .clickable { expanded = !expanded }
++                        .padding(vertical = 6.dp),
++                )
++            }
++        }
++    }
++}
++
++@Composable
++private fun Actions(
++    primary: UpdateAction,
++    secondary: UpdateAction?,
++    overflow: List<UpdateAction>,
++    act: (UpdateAction) -> Unit,
++    context: android.content.Context,
++) {
++    Row(
++        Modifier.fillMaxWidth().padding(top = 4.dp),
++        verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.spacedBy(8.dp),
++    ) {
++        listOfNotNull(primary, secondary).forEachIndexed { i, a ->
++            val icon = iconFor(a.type)
++            when {
++                icon != null -> IconButton(
++                    onClick = { act(a) },
++                    enabled = a.enabled,
++                    modifier = Modifier.clip(Pill).background(Everforest.bgRaised),
++                ) { Icon(icon, a.type.title(context), tint = if (a.enabled) Everforest.fg else Everforest.grey) }
++                i == 0 -> Button(
++                    onClick = { act(a) },
++                    enabled = a.enabled,
++                    shape = Pill,
++                    colors = ButtonDefaults.buttonColors(
++                        containerColor = Everforest.green,
++                        contentColor = Everforest.bg,
++                        disabledContainerColor = Everforest.bgRaised,
++                        disabledContentColor = Everforest.grey,
++                    ),
++                ) { Text(a.type.title(context), fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
++                else -> OutlinedButton(
++                    onClick = { act(a) },
++                    enabled = a.enabled,
++                    shape = Pill,
++                    border = BorderStroke(1.dp, Everforest.line),
++                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Everforest.fg),
++                ) { Text(a.type.title(context), fontSize = 15.sp) }
++            }
++        }
++        Spacer(Modifier.weight(1f))
++        if (overflow.isNotEmpty()) {
++            var open by rememberSaveable { mutableStateOf(false) }
++            Box {
++                IconButton(onClick = { open = true }) {
++                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.rango_more), tint = Everforest.grey)
++                }
++                DropdownMenu(
++                    expanded = open,
++                    onDismissRequest = { open = false },
++                    containerColor = Everforest.bgRaised,
++                ) {
++                    overflow.forEach { a ->
++                        DropdownMenuItem(
++                            text = { Text(a.type.title(context), color = if (a.enabled) Everforest.fg else Everforest.grey) },
++                            enabled = a.enabled,
++                            onClick = { open = false; act(a) },
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++private fun iconFor(t: UpdateActionType): ImageVector? = when (t) {
++    UpdateActionType.PAUSE_DOWNLOAD, UpdateActionType.PAUSE_INSTALL -> Icons.Outlined.Pause
++    UpdateActionType.RESUME_DOWNLOAD, UpdateActionType.RESUME_INSTALL -> Icons.Outlined.PlayArrow
++    else -> null
++}
++
++@Composable
++private fun FooterCard(onLocalUpdate: () -> Unit, onPreferences: () -> Unit) {
++    Column(
++        Modifier
++            .fillMaxWidth()
++            .clip(Card)
++            .background(Everforest.bgCard),
++    ) {
++        FooterRow(Icons.Outlined.FolderOpen, stringResource(R.string.rango_install_file), stringResource(R.string.rango_install_file_detail), onLocalUpdate)
++        HorizontalDivider(color = Everforest.bg, thickness = 2.dp)
++        FooterRow(Icons.Outlined.Settings, stringResource(R.string.rango_settings), stringResource(R.string.rango_settings_detail), onPreferences)
++    }
++}
++
++@Composable
++private fun FooterRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
++    Row(
++        Modifier
++            .fillMaxWidth()
++            .clickable(onClick = onClick)
++            .padding(horizontal = 16.dp, vertical = 14.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Icon(icon, null, tint = Everforest.green, modifier = Modifier.size(22.dp))
++        Spacer(Modifier.size(14.dp))
++        Column {
++            Text(title, color = Everforest.fg, fontSize = 16.sp)
++            Text(detail, color = Everforest.grey, fontSize = 13.sp)
++        }
++    }
++}
++
++@Composable
++private fun QuietButton(label: String, enabled: Boolean, onClick: () -> Unit) {
++    Text(
++        label,
++        color = if (enabled) Everforest.green else Everforest.grey,
++        fontSize = 14.sp,
++        fontWeight = FontWeight.SemiBold,
++        modifier = Modifier
++            .clip(Pill)
++            .background(Everforest.bgRaised)
++            .clickable(enabled = enabled, onClick = onClick)
++            .padding(horizontal = 16.dp, vertical = 9.dp),
++    )
++}
++
++@Composable
++private fun CardBox(highlight: Boolean = false, content: @Composable () -> Unit) {
++    Column(
++        Modifier
++            .fillMaxWidth()
++            .clip(Card)
++            .background(Everforest.bgCard)
++            .padding(16.dp),
++        verticalArrangement = Arrangement.spacedBy(4.dp),
++    ) {
++        if (highlight) {
++            Box(
++                Modifier
++                    .padding(bottom = 6.dp)
++                    .size(width = 36.dp, height = 4.dp)
++                    .clip(Pill)
++                    .background(Everforest.green)
++            )
++        }
++        content()
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/updater/rango/WhatsNew.kt b/app/src/main/java/org/lineageos/updater/rango/WhatsNew.kt
+new file mode 100644
+index 0000000..492ede1
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/rango/WhatsNew.kt
+@@ -0,0 +1,145 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.updater.rango
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.produceState
++import androidx.compose.runtime.staticCompositionLocalOf
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.AnnotatedString
++import androidx.compose.ui.text.SpanStyle
++import androidx.compose.ui.text.buildAnnotatedString
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.withStyle
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import java.net.HttpURLConnection
++import java.net.URL
++
++sealed interface WhatsNewState {
++    data object Loading : WhatsNewState
++    data object Missing : WhatsNewState
++    data class Text(val markdown: String) : WhatsNewState
++}
++
++/**
++ * The offered build's whatsnew.md (the same text NixBridge shows after the update), fetched
++ * from the update server. Trust: the app's network security config (the build host's certificate only).
++ */
++@Composable
++fun rememberWhatsNew(url: String?): WhatsNewState {
++    val loader = LocalWhatsNewLoader.current
++    return produceState<WhatsNewState>(WhatsNewState.Loading, url, loader) {
++        value = url?.let { u ->
++            withContext(Dispatchers.IO) { runCatching { loader.load(u) }.getOrNull() }
++        }?.let { WhatsNewState.Text(it) } ?: WhatsNewState.Missing
++    }.value
++}
++
++/** fetches a build's notes; swapped out by the preview app (tools/updater-preview) */
++fun interface WhatsNewLoader {
++    /** markdown, or null when the server has none; called on an IO thread */
++    fun load(url: String): String?
++}
++
++object HttpsWhatsNewLoader : WhatsNewLoader {
++    override fun load(url: String): String? {
++        val c = URL(url).openConnection() as HttpURLConnection
++        c.connectTimeout = 10_000
++        c.readTimeout = 10_000
++        return try {
++            if (c.responseCode != 200) null
++            else String(c.inputStream.use { it.readNBytes(64 * 1024) }, Charsets.UTF_8)
++        } finally {
++            c.disconnect()
++        }
++    }
++}
++
++val LocalWhatsNewLoader = staticCompositionLocalOf<WhatsNewLoader> { HttpsWhatsNewLoader }
++
++/**
++ * Our whatsnew.md subset: "# Build N" (skipped: the card shows it), "## Section", "- item",
++ * paragraphs, **bold**. [maxBlocks] cuts after that many blocks (collapsed view).
++ */
++@Composable
++fun MarkdownText(markdown: String, maxBlocks: Int = Int.MAX_VALUE, modifier: Modifier = Modifier) {
++    val blocks = parse(markdown)
++    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
++        blocks.take(maxBlocks).forEach { b ->
++            when (b) {
++                is Block.Heading -> Text(
++                    b.text,
++                    color = Everforest.green,
++                    fontWeight = FontWeight.SemiBold,
++                    fontSize = 15.sp,
++                    modifier = Modifier.padding(top = 6.dp),
++                )
++                is Block.Bullet -> Row {
++                    Text("•", color = Everforest.green, fontSize = 14.sp)
++                    Spacer(Modifier.width(8.dp))
++                    Text(inline(b.text), color = Everforest.fg, fontSize = 14.sp, lineHeight = 20.sp)
++                }
++                is Block.Para -> Text(inline(b.text), color = Everforest.fg, fontSize = 14.sp, lineHeight = 20.sp)
++            }
++        }
++    }
++}
++
++fun markdownBlockCount(markdown: String) = parse(markdown).size
++
++private sealed interface Block {
++    data class Heading(val text: String) : Block
++    data class Bullet(val text: String) : Block
++    data class Para(val text: String) : Block
++}
++
++private fun parse(md: String): List<Block> {
++    val out = mutableListOf<Block>()
++    val para = StringBuilder()
++    fun flush() {
++        if (para.isNotBlank()) out += Block.Para(para.toString().trim())
++        para.clear()
++    }
++    for (raw in md.lines()) {
++        val line = raw.trimEnd()
++        when {
++            line.startsWith("# ") -> flush()
++            line.startsWith("## ") || line.startsWith("### ") -> {
++                flush(); out += Block.Heading(line.trimStart('#').trim())
++            }
++            line.startsWith("- ") || line.startsWith("* ") -> {
++                flush(); out += Block.Bullet(line.substring(2).trim())
++            }
++            line.isBlank() -> flush()
++            else -> para.append(' ').append(line.trim())
++        }
++    }
++    flush()
++    return out
++}
++
++private fun inline(s: String): AnnotatedString = buildAnnotatedString {
++    var rest = s
++    while (true) {
++        val a = rest.indexOf("**")
++        val b = if (a >= 0) rest.indexOf("**", a + 2) else -1
++        if (a < 0 || b < 0) { append(rest); break }
++        append(rest.substring(0, a))
++        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(rest.substring(a + 2, b)) }
++        rest = rest.substring(b + 2)
++    }
++}
+diff --git a/app/src/main/res/values/rango_strings.xml b/app/src/main/res/values/rango_strings.xml
+new file mode 100644
+index 0000000..a2cc956
+--- /dev/null
++++ b/app/src/main/res/values/rango_strings.xml
+@@ -0,0 +1,38 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- lineage-rango: our update screen (English only, like the ROM's own apps) -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="rango_title" translatable="false">System updates</string>
++    <string name="rango_this_phone" translatable="false">On this phone</string>
++    <string name="rango_build_n" translatable="false">Build <xliff:g id="n">%1$d</xliff:g></string>
++    <string name="rango_build_unknown" translatable="false">Unknown build</string>
++    <string name="rango_versions" translatable="false">LineageOS <xliff:g id="lineage">%1$s</xliff:g> · Android <xliff:g id="android">%2$s</xliff:g></string>
++    <string name="rango_built_on" translatable="false">Built <xliff:g id="date">%1$s</xliff:g></string>
++    <string name="rango_patch" translatable="false">Security patch <xliff:g id="date">%1$s</xliff:g></string>
++    <string name="rango_signed_note" translatable="false">Builds come from the owner\'s own update server over the private network. Only builds signed with this ROM\'s key install.</string>
++
++    <string name="rango_check_now" translatable="false">Check now</string>
++    <string name="rango_checking" translatable="false">Checking the update server…</string>
++    <string name="rango_no_internet" translatable="false">No connection — the update server is on the private network</string>
++    <string name="rango_check_failed" translatable="false">The update server didn\'t answer</string>
++    <string name="rango_last_checked" translatable="false">Last checked <xliff:g id="when">%1$s</xliff:g></string>
++    <string name="rango_never_checked" translatable="false">Not checked yet</string>
++
++    <string name="rango_up_to_date" translatable="false">Up to date</string>
++    <string name="rango_up_to_date_detail" translatable="false">This is the newest build on the update server.</string>
++
++    <string name="rango_new_build" translatable="false">New build</string>
++    <string name="rango_local_file" translatable="false">Update file</string>
++    <string name="rango_whats_new" translatable="false">What\'s new</string>
++    <string name="rango_show_all" translatable="false">Show all</string>
++    <string name="rango_show_less" translatable="false">Show less</string>
++    <string name="rango_whats_new_missing" translatable="false">No notes for this build.</string>
++    <string name="rango_more" translatable="false">More</string>
++    <string name="rango_older" translatable="false">Older builds (<xliff:g id="n">%1$d</xliff:g>)</string>
++    <string name="rango_hide_older" translatable="false">Hide older builds</string>
++
++    <string name="rango_install_file" translatable="false">Install from a file</string>
++    <string name="rango_install_file_detail" translatable="false">An update zip, for example one copied over USB</string>
++    <string name="rango_settings" translatable="false">Update settings</string>
++    <string name="rango_settings_detail" translatable="false">Automatic checks, streaming, after install</string>
++    <string name="rango_back" translatable="false">Back</string>
++</resources>
+-- 
+2.51.2
+

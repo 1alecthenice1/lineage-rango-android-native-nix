@@ -4,8 +4,9 @@
 # - bucket gs://$PROJECT-builds in the VM's region (VM → bucket transfer is free),
 #   uniform access, public access blocked, no soft delete (deleted objects would
 #   otherwise be billed for 7 more days), lifecycle: objects deleted after 14 days
-# - service account lineage-uploader: may only CREATE objects in that bucket (no
-#   read, no overwrite, no delete, nothing else in the project) — the VM runs as it
+# - service account lineage-uploader: may CREATE and READ objects in that bucket (no
+#   overwrite, no delete, nothing else in the project) — the VM runs as it; reading is
+#   for the build cache (build 29, vm/cache.sh: .repo + ccache + factory image)
 # Cost: ~5.3 GB per build for ≤14 days at $0.02/GB-month (first 5 GB free) → cents.
 # Downloads to the build host: Cloud Storage's free tier covers 100 GB/month to North America.
 set -uo pipefail
@@ -44,7 +45,11 @@ for t in 1 2 3 4 5; do
     --role roles/storage.objectCreator >/dev/null 2>&1 && break
   [ "$t" = 5 ] && fail "bucket binding for $sa"; sleep 15
 done
-ok "$sa may create objects in gs://$BUCKET (nothing else)"
+# build cache: the VM reads (and lists) the previous set
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$sa_email" \
+  --role roles/storage.objectViewer >/dev/null 2>&1 && ok "$sa may read the bucket (build cache)" \
+  || fail "grant objectViewer to $sa"
+ok "$sa may create + read objects in gs://$BUCKET (no overwrite, no delete)"
 # the account must have no roles on the project itself
 roles=$(gcloud projects get-iam-policy "$PROJECT" --flatten='bindings[].members' \
   --filter="bindings.members:serviceAccount:$sa_email" --format='value(bindings.role)')

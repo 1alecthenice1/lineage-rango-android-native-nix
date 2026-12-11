@@ -8,3 +8,9 @@ keys/
 .local.env
 extras/tailnet/bin/
 extras/media/bootanimation.zip
+tools/updater-preview/build/
+tools/updater-preview/.gradle/
+tools/updater-preview/local.properties
+tools/icon-preview/build/
+tools/icon-preview/.gradle/
+tools/icon-preview/local.properties

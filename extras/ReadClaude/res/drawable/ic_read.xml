@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Read with Claude icon (2026-12-05): same calm style as Workstation's — flat Everforest dark,
+     three thin cream text lines and a green magnifier, all vector. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_read_bg" />
+    <foreground android:drawable="@drawable/ic_read_fg" />
+    <monochrome android:drawable="@drawable/ic_read_mono" />
+</adaptive-icon>

@@ -15,9 +15,12 @@ JOBS=$(nproc)
 SYNC=${SYNC:-1}
 step() { printf '\n=== %s  %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 mkdir -p /src/lineage /src/factory
-# no ccache: the data disk is deleted after every build, so the cache would never
-# be reused (reruns in the same session are incremental anyway)
-export USE_CCACHE=0
+# ccache (build 29): kept between VMs in the bucket with .repo + factory image (vm/cache.sh,
+# restored before this script, saved by upload.sh); same /src paths on every VM → hits
+export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=/src/ccache
+mkdir -p "$CCACHE_DIR"
+ccache -M 60G >/dev/null && ccache -o compression=true && ccache -z >/dev/null
+echo "ccache: $(du -sh "$CCACHE_DIR" | cut -f1) at start"
 
 step "factory image (vendor blobs + firmware)"
 # not "$f": build/envsetup.sh reuses that name in its own loops and wipes it
@@ -68,6 +71,14 @@ set -u
 if [ "$SYNC" = 1 ]; then
   step "pin the exact source revisions"
   repo manifest -r -o /src/manifest-pinned.xml
+  # early build-cache save (vm/early-cache.sh): tar .repo + factory before patching changes them;
+  # the upload then runs next to the compile, so a preemption no longer costs the sync
+  if [ -f /src/.early-cache-armed ]; then
+    step "early cache: waiting for the .repo + factory tar (upload continues in the background)"
+    touch /src/.repo-synced
+    for _ in $(seq 240); do [ -f /src/.repo-tarred ] && break; sleep 5; done
+    [ -f /src/.repo-tarred ] && echo "  tar done" || echo "  still not done after 20 min — going on without it"
+  fi
 fi
 step "our patches + extras (after the first breakfast: device repos exist now)"
 ( cd /src/patches && find . -name '*.patch' | sort ) | while read -r p; do
@@ -76,6 +87,27 @@ step "our patches + extras (after the first breakfast: device repos exist now)"
   git -C "$proj" -c user.name=builder -c user.email=builder@localhost am -q --3way "/src/patches/$p"
 done
 rm -rf vendor/extras && cp -r /src/extras vendor/extras
+# our apps' versionCode = this build's number (the boot animation seed): Launcher3 refreshes
+# its cached icons only when versionCode / update time change, and system apps in an OTA keep
+# their old update time — NixBridge stuck at 2 kept the old Workstation icon from build 24 on
+# Updater: our server's network security config + certificate over the patch's default
+if [ -f vendor/extras/updater/rango_network_security.xml ]; then
+  cp vendor/extras/updater/rango_network_security.xml packages/apps/Updater/app/src/main/res/xml/rango_network_security.xml
+  mkdir -p packages/apps/Updater/app/src/main/res/raw
+  cp vendor/extras/updater/rango_updates.pem packages/apps/Updater/app/src/main/res/raw/rango_updates.pem
+  echo "  Updater: trusts the update server certificate for its tailnet address"
+fi
+buildno=$(cut -d' ' -f1 vendor/extras/media/bootanimation.seed)
+[[ $buildno =~ ^[0-9]+$ ]] || { echo "no build number in bootanimation.seed"; exit 1; }
+for m in vendor/extras/*/AndroidManifest.xml; do
+  if grep -q 'android:versionCode="' "$m"; then
+    sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$buildno\"/" "$m"
+  fi
+done
+echo "  versionCode $buildno: $(grep -l "android:versionCode=\"$buildno\"" vendor/extras/*/AndroidManifest.xml | wc -l) apps"
+# the build number on the phone (build 30+): our Updater screen shows "Build N" for the running system
+echo "PRODUCT_SYSTEM_EXT_PROPERTIES += ro.rango.build=$buildno" >> vendor/extras/extras.mk
+echo "  ro.rango.build=$buildno"
 # default wallpaper: overwrite every framework-res default_wallpaper.png (all density
 # / sw600dp / sw720dp buckets; not the 32x32 television one) — an overlay of ours
 # loses to LineageOS's. The next run's `git reset --hard` restores the originals.
@@ -132,6 +164,7 @@ echo "  aconfig: bootanimation multidisplay ENABLED for release $rel"
 # 2026-11-14) — drop the cached copies so it's always copied fresh
 rm -rf out/soong/.intermediates/vendor/lineage/bootanimation "$OUT"/product/media/bootanimation.zip
 step "build target-files + otatools ($JOBS jobs)"
+trap 'ccache -s 2>/dev/null | grep -iE "hits|misses|cache size" | sed "s/^/ccache: /"' EXIT
 m target-files-package otatools-package
 out=$OUT
 ls -la "$out"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip

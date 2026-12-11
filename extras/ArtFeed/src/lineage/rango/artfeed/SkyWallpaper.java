@@ -26,7 +26,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * "Sky" live wallpaper (build 19): the boot logo's flow field as the phone wallpaper
+ * "Sky" live wallpaper. Build 30: live smoke drawn by the GPU (SmokeGl, Live) — the colour is
+ * the smoke itself, two related tones per mood, slow upward flow while visible; the flow-field
+ * still frame below is the fallback if the GPU path fails. Build 19 original:
+ * the boot logo's flow field as the phone wallpaper
  * (~/art/boot-logo Wallpaper.hs, style subtle-drift-glow, seed 23, ported to Java) —
  * evenly spaced streamlines through the curl of Perlin noise, colour drifting in large
  * patches over a faint glow. It moves with real time: the field drifts slowly and is
@@ -52,6 +55,7 @@ public class SkyWallpaper extends WallpaperService {
         private int width, height;
         private boolean visible;
         private final Runnable tick = this::renderAndDraw;
+        private Live live;              // build 30: GPU smoke; null = the still-frame fallback below
 
         @Override
         public void onCreate(SurfaceHolder holder) {
@@ -59,26 +63,60 @@ public class SkyWallpaper extends WallpaperService {
             thread = new HandlerThread("sky-wallpaper");
             thread.start();
             handler = new Handler(thread.getLooper());
+            setOffsetNotificationsEnabled(true);
+            live = new Live(getApplicationContext());
+            live.onFail = () -> handler.post(() -> {      // GPU path failed: still frames as before
+                live = null;
+                Log.i(TAG, "sky: still-frame fallback");
+                handler.post(tick);
+            });
+        }
+
+        /** build 30: Material You (Quick Settings, Settings, keyboard, notifications) takes its palette
+         *  from these — Everforest green/aqua/background, fixed, so the system matches the ROM's apps */
+        @Override
+        public android.app.WallpaperColors onComputeColors() {
+            return new android.app.WallpaperColors(Color.valueOf(0xFFA7C080), Color.valueOf(0xFF83C092),
+                    Color.valueOf(0xFF2D353B), android.app.WallpaperColors.HINT_SUPPORTS_DARK_THEME);
         }
 
         @Override
         public void onDestroy() {
+            if (live != null) live.quit();
             handler.removeCallbacksAndMessages(null);
             thread.quitSafely();
             super.onDestroy();
         }
 
+        private boolean colorsSent;
+
         @Override
         public void onSurfaceChanged(SurfaceHolder holder, int format, int w, int h) {
             width = w;
             height = h;
+            // build 31: tell Android our colours once we're up — in build 30 SystemUI never used
+            // onComputeColors (it sampled a frame instead: hint FROM_BITMAP, seed = background grey)
+            if (!colorsSent) { colorsSent = true; notifyColorsChanged(); }
+            if (live != null) { live.surface(holder.getSurface(), w, h); live.visible(visible); return; }
             handler.removeCallbacks(tick);
             handler.post(tick);
         }
 
         @Override
+        public void onSurfaceDestroyed(SurfaceHolder holder) {
+            if (live != null) live.surfaceGone();
+            super.onSurfaceDestroyed(holder);
+        }
+
+        @Override
+        public void onOffsetsChanged(float xOffset, float yOffset, float xStep, float yStep, int xPx, int yPx) {
+            if (live != null) live.offset(xOffset);
+        }
+
+        @Override
         public void onVisibilityChanged(boolean v) {
             visible = v;
+            if (live != null) { live.visible(v); return; }
             handler.removeCallbacks(tick);
             if (!v) return;
             boolean stale = frame == null || frame.getWidth() != width || frame.getHeight() != height
@@ -91,7 +129,7 @@ public class SkyWallpaper extends WallpaperService {
         }
 
         private void renderAndDraw() {
-            if (width <= 0 || height <= 0) return;
+            if (width <= 0 || height <= 0 || live != null) return;
             long t0 = System.nanoTime();
             try {
                 Mood mood = Mood.now(getApplicationContext());
@@ -122,20 +160,143 @@ public class SkyWallpaper extends WallpaperService {
         }
     }
 
+    // Mist glows (build 30) — Everforest accents; slot = the glow's place in the layout (SmokeGl GL[]):
+    // lower left, right, bottom, upper left (faint), upper right (small accent)
+    static final String[] DAY = {"#A7C080", "#83C092", "#7FBBB3", "#83C092", "#A7C080"};       // one family: no olive/brown mixes
+    static final float[] DAY_ALPHA = {0.55f, 0.50f, 0.38f, 0.34f, 0.30f};
+    static final String[] GOLD = {"#E69875", "#E67E80", "#D699B6", "#E69875", "#DBBC7F"};    // sunset: peach/rose/mauve (thin yellow goes brown)
+    static final float[] GOLD_ALPHA = {0.55f, 0.48f, 0.30f, 0.34f, 0.30f};
+    static final String[] NIGHT = {"#7FBBB3", "#D699B6", "#83C092", "#7FBBB3", "#D699B6"};
+    static final float[] NIGHT_ALPHA = {0.45f, 0.40f, 0.26f, 0.30f, 0.26f};
+
+    /** one mood's look by name (Day / Golden / Night / Storm) — SkyPreviewActivity's chips */
+    static SmokeGl.Look look(String mood) {
+        switch (mood) {
+            case "Golden": return SmokeGl.Look.of(GOLD, GOLD_ALPHA, AUR1, AUR2, 0, 1);
+            case "Night": return SmokeGl.Look.of(NIGHT, NIGHT_ALPHA, AUR1, AUR2, 0, 0.8f);
+            case "Storm": return SmokeGl.Look.of(NIGHT, NIGHT_ALPHA, AUR1, AUR2, 1, 0.8f);
+            default: return SmokeGl.Look.of(DAY, DAY_ALPHA, AUR1, AUR2, 0, 1);
+        }
+    }
+    static final String AUR1 = "#a7c080", AUR2 = "#d699b6";
+
+    /**
+     * Live smoke on a surface (wallpaper engine or SkyPreviewActivity): its own render thread,
+     * ~15 frames/s (10 in battery saver) only while visible; the mood is re-read every 15 min
+     * on another thread (Kp may hit the network) and the palette cross-fades over 20 s.
+     */
+    static final class Live {
+        private static final float SPEED = 0.02f;         // smoke time units per second
+        private final Context ctx;
+        private final HandlerThread thread = new HandlerThread("sky-smoke");
+        private final Handler h;
+        private SmokeGl gl;
+        private boolean visible, failed;
+        private int w, hgt;
+        private volatile float offTarget;
+        private float off;
+        private SmokeGl.Look from, to, now;
+        private long fadeAt, moodAt;
+        private final Runnable frame = this::frame;
+        Runnable onFail = () -> { };
+        volatile SmokeGl.Look forced;     // SkyPreviewActivity: show one mood
+        volatile float speedMul = 1;      // SkyPreviewActivity: watch the motion faster
+
+        Live(Context c) {
+            ctx = c.getApplicationContext();
+            thread.start();
+            h = new Handler(thread.getLooper());
+        }
+
+        /** false = the GPU path failed (the caller falls back to the still frame) */
+        boolean failed() { return failed; }
+
+        void surface(android.view.Surface s, int width, int height) {
+            h.post(() -> {
+                try {
+                    if (gl == null) gl = new SmokeGl(s);
+                    w = width; hgt = height;
+                    gl.resize(width, height);
+                    schedule(0);
+                } catch (Throwable e) {
+                    Log.w(TAG, "sky smoke: GPU path failed: " + e);
+                    failed = true;
+                    if (gl != null) { gl.release(); gl = null; }
+                    onFail.run();
+                }
+            });
+        }
+
+        void surfaceGone() { h.post(() -> { h.removeCallbacks(frame); if (gl != null) { gl.release(); gl = null; } }); }
+
+        void visible(boolean v) { h.post(() -> { visible = v; h.removeCallbacks(frame); if (v) schedule(0); }); }
+
+        /** home-screen page position 0…1 → a slight sideways stir */
+        void offset(float x) { offTarget = x * 0.35f; }
+
+        void quit() { surfaceGone(); thread.quitSafely(); }
+
+        private void schedule(long ms) { if (visible && gl != null) h.postDelayed(frame, ms); }
+
+        private void frame() {
+            long t0 = android.os.SystemClock.uptimeMillis();
+            long wall = System.currentTimeMillis();
+            if (now == null || wall - moodAt > PERIOD_MS) {
+                moodAt = wall;
+                if (now == null) { now = Mood.now0().look(); from = to = now; }
+                new Thread(() -> {
+                    SmokeGl.Look l = Mood.now(ctx).look();
+                    h.post(() -> { from = now; to = l; fadeAt = System.currentTimeMillis(); });
+                }, "sky-mood").start();
+            }
+            float fade = Math.min(1f, (wall - fadeAt) / 20000f);
+            now = forced != null ? forced : from.toward(to, fade);
+            off += (offTarget - off) * 0.08f;
+            try {
+                gl.draw((float) ((wall / 1000.0 * SPEED * speedMul) % 4096.0), off, now);
+            } catch (Throwable e) {
+                Log.w(TAG, "sky smoke frame: " + e);
+                failed = true;
+                gl.release(); gl = null;
+                onFail.run();
+                return;
+            }
+            boolean saver = ctx.getSystemService(android.os.PowerManager.class).isPowerSaveMode();
+            long period = saver ? 100 : 66;
+            schedule(Math.max(1, period - (android.os.SystemClock.uptimeMillis() - t0)));
+        }
+    }
+
     /** Time of day + geomagnetic activity → colour shift (−cool … +warm) and brightness. */
     static final class Mood {
         final double shift, brightness, kp;
         final String phase;
+        double golden;      // 0…1 around sunrise/sunset (build 30 smoke palettes)
 
         Mood(double shift, double brightness, double kp, String phase) {
             this.shift = shift; this.brightness = brightness; this.kp = kp; this.phase = phase;
+        }
+
+        /** the mist for this mood: day green/aqua ↔ golden yellow/orange, night blue/purple;
+         *  aurora band from Kp 5 (stronger at night) */
+        SmokeGl.Look look() {
+            SmokeGl.Look l = phase.equals("night") ? SkyWallpaper.look("Night")
+                    : SkyWallpaper.look("Day").toward(SkyWallpaper.look("Golden"), (float) golden);
+            l.aurora = (float) (Math.max(0, Math.min(1, (kp - 4) / 3)) * (phase.equals("night") ? 1 : 0.6));
+            l.bright = (float) (brightness / 0.8);
+            return l;
         }
 
         @Override public String toString() {
             return String.format("mood %s, Kp %.1f, shift %+.2f, brightness %.2f", phase, kp, shift, brightness);
         }
 
-        static Mood now(Context c) {
+        /** like now() but Kp from the cache only (no network on the render thread) */
+        static Mood now0() { return compute(-1); }
+
+        static Mood now(Context c) { return compute(Kp.get(c)); }
+
+        private static Mood compute(double kpKnown) {
             Calendar cal = Calendar.getInstance();
             double hour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0;
             // half day length at 40° N from the sun's declination; solar noon ≈ 12:00 + DST
@@ -155,9 +316,11 @@ public class SkyWallpaper extends WallpaperService {
             } else {                                   // night
                 shift = -0.28; bright = 0.55; phase = "night";
             }
-            double kp = Kp.get(c);
+            double kp = Math.max(0, kpKnown);
             shift += Math.max(0, Math.min(0.45, (kp - 3) * 0.09));   // Kp 4 → +0.09 … Kp 8 → +0.45
-            return new Mood(shift, bright, kp, phase);
+            Mood m = new Mood(shift, bright, kp, phase);
+            m.golden = toEdge < 1.0 ? 1 - toEdge : 0;
+            return m;
         }
     }
 

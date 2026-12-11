@@ -1,0 +1,54 @@
+From 2ffb497d1dafa4db98c2a25f0616253e3a268112 Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Mon, 7 Dec 2026 00:28:35 +0000
+Subject: [PATCH] Updater screen: only builds newer than the running one are
+ offers
+
+lineage-rango: after installing build 30 from a file, the same file stayed
+listed with an Install button. Builds not newer than ro.build.date.utc are
+hidden unless something is in progress (download, install, waiting for its
+reboot, failed).
+---
+ .../updater/rango/RangoUpdatesHost.kt          | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt b/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt
+index 9521885..48f9b80 100644
+--- a/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt
++++ b/app/src/main/java/org/lineageos/updater/rango/RangoUpdatesHost.kt
+@@ -58,8 +58,9 @@ fun RangoUpdatesHost(
+     val offers = remember(uiState.updates, updaterController, networkState, streamUpdatesEnabled, controllerStateVersion) {
+         val controller = updaterController ?: return@remember emptyList()
+         val mapper = UpdateItemStateMapper(context, controller, streamUpdatesEnabled)
++        val running = DeviceInfoUtils.buildDateTimestamp
+         uiState.updates.mapNotNull { u ->
+-            controller.getUpdate(u.downloadId)?.let { live ->
++            controller.getUpdate(u.downloadId)?.takeIf { live -> isOffer(live, running, controller) }?.let { live ->
+                 RangoOffer(
+                     item = mapper.map(live, networkState),
+                     buildNumber = RangoNames.buildNumber(live.name),
+@@ -108,6 +109,21 @@ fun RangoUpdatesHost(
+     )
+ }
+ 
++/**
++ * Only builds newer than the running one are offers — the build just installed from a file stayed
++ * listed with an Install button after the reboot (build 30). Anything in progress (download,
++ * install, waiting for its reboot, failed) stays visible whatever its date.
++ */
++private fun isOffer(u: Update, runningUtc: Long, controller: UpdaterController): Boolean {
++    if (runningUtc <= 0 || u.timestamp > runningUtc) return true
++    if (controller.isDownloading(u.downloadId) || controller.isInstallingUpdate(u.downloadId) ||
++        controller.isWaitingForReboot(u.downloadId)) return true
++    return u.status in setOf(
++        UpdateStatus.UPDATED_NEED_REBOOT, UpdateStatus.INSTALLING,
++        UpdateStatus.INSTALLATION_SUSPENDED, UpdateStatus.INSTALLATION_FAILED,
++    )
++}
++
+ private fun currentBuild(context: android.content.Context): RangoBuild {
+     val utc = DeviceInfoUtils.buildDateTimestamp
+     return RangoBuild(
+-- 
+2.51.2
+

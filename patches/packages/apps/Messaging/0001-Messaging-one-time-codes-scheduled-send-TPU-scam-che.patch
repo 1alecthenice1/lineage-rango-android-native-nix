@@ -1,0 +1,1727 @@
+From ff672142327362b4a40af6411b77ce308b2af951 Mon Sep 17 00:00:00 2001
+From: lineage-rango <lineage-rango@localhost>
+Date: Sun, 6 Dec 2026 01:17:24 +0000
+Subject: [PATCH] Messaging: one-time codes, scheduled send, TPU scam check,
+ Read with Claude, Everforest
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+lineage-rango build 29.
+
+- "Copy 482917" in the notification when the newest text carries a one-time code
+  (rango/Otp.java: 4-8 digits near code/OTP/verification/PIN/login…, not amounts,
+  times, phone, card or order numbers); copied to the clipboard marked sensitive.
+- Send later: long press on Send → In 1 hour / Tonight / Tomorrow morning / pick a
+  date and time (the old SIM / subject action stays in the same menu). Text
+  messages only; kept in the app's preferences with an exact alarm each, re-armed
+  after boot/update, overdue ones go out then. A bar above the compose box lists
+  them (Send now / Edit / Cancel). Sending keeps the conversation's newer draft
+  (InsertNewMessageAction.insertNewMessageKeepingDraft).
+- Scam warning for incoming SMS and MMS (incl. group texts) from unknown senders
+  (rango/Scam.java): the text is embedded on the phone's TPU by Nix-on-Droid's
+  embedding server and scored by a shipped logistic regression
+  (res/raw/rango_scam_model). Contacts, senders marked "Not a scam" and code
+  messages without links are never flagged; short codes need a much higher score.
+  Flagged: "⚠ Possible scam" in the notification, a warning line in the bubble and
+  no clickable links. Long press → Mark as scam / Not a scam: the text's embedding
+  (never the text) is kept with that label in the app's files (≤ 500); a new text
+  within cosine 0.90 of one you labelled takes your label. Nothing leaves the
+  phone. The app is privileged so it may reach that server (priv_app); NixBridge
+  starts the server for it (signature permission START_TPU_EMBED) — Messaging
+  gets no RUN_COMMAND.
+- Long press on a picture → Read with Claude (lineage.rango.read; several
+  pictures go as pages).
+- Always dark, Everforest palette (values-night/rango_everforest.xml), muted
+  per-contact bubble tints, own colour for incoming bubbles.
+---
+ Android.bp                                    |   3 +
+ AndroidManifest.xml                           |  24 ++
+ res/layout/conversation_fragment.xml          |  16 +
+ .../conversation_fragment_select_menu.xml     |  14 +
+ res/raw/rango_scam_model                      | Bin 0 -> 3080 bytes
+ res/values-night/colors.xml                   |   2 +-
+ res/values-night/lineage_colors.xml           |  12 +-
+ res/values-night/rango_everforest.xml         | 117 ++++++
+ res/values/rango_colors.xml                   |   8 +
+ res/values/rango_strings.xml                  |  37 ++
+ .../android/messaging/BugleApplication.java   |  13 +
+ .../datamodel/BugleNotifications.java         |  27 ++
+ .../datamodel/MessageNotificationState.java   |   5 +
+ .../action/InsertNewMessageAction.java        |  21 +-
+ .../action/ProcessDownloadedMmsAction.java    |  10 +
+ .../action/ReceiveSmsMessageAction.java       |   5 +
+ src/com/android/messaging/rango/CopyCode.java |  58 +++
+ src/com/android/messaging/rango/Otp.java      |  58 +++
+ src/com/android/messaging/rango/Scam.java     | 365 ++++++++++++++++++
+ src/com/android/messaging/rango/Schedule.java | 177 +++++++++
+ .../messaging/ui/ConversationDrawables.java   |   4 +-
+ .../ui/conversation/ComposeMessageView.java   | 129 ++++++-
+ .../ui/conversation/ConversationFragment.java | 142 +++++++
+ .../conversation/ConversationMessageView.java |  17 +
+ 24 files changed, 1246 insertions(+), 18 deletions(-)
+ create mode 100644 res/raw/rango_scam_model
+ create mode 100644 res/values-night/rango_everforest.xml
+ create mode 100644 res/values/rango_colors.xml
+ create mode 100644 res/values/rango_strings.xml
+ create mode 100644 src/com/android/messaging/rango/CopyCode.java
+ create mode 100644 src/com/android/messaging/rango/Otp.java
+ create mode 100644 src/com/android/messaging/rango/Scam.java
+ create mode 100644 src/com/android/messaging/rango/Schedule.java
+
+diff --git a/Android.bp b/Android.bp
+index 703f949..56d9a47 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -102,6 +102,9 @@ android_app {
+     sdk_version: "current",
+ 
+     product_specific: true,
++    // lineage-rango: privileged = priv_app domain, so the TPU scam check may reach the Nix app's
++    // embedding server (lineage-rango sepolicy 0003). No privileged permissions requested.
++    privileged: true,
+ }
+ 
+ prebuilt_etc {
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index c6ba856..c492244 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -25,6 +25,14 @@
+ 
+     <!-- Application holds CPU wakelock while working in background -->
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <!-- lineage-rango: scheduled send (exact alarms), TPU scam check (NixBridge starts the
++         embedding server; signature permission defined by NixBridge) -->
++    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
++    <uses-permission android:name="lineage.rango.permission.START_TPU_EMBED" />
++    <queries>
++        <package android:name="lineage.rango.read" />
++        <package android:name="lineage.rango.nixbridge" />
++    </queries>
+     <!-- Application needs SMS/MMS permissions -->
+     <uses-permission android:name="android.permission.READ_SMS" />
+     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+@@ -405,6 +413,22 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- lineage-rango -->
++        <receiver
++            android:name=".rango.CopyCode"
++            android:exported="false" />
++        <receiver
++            android:name=".rango.Schedule$Alarm"
++            android:exported="false" />
++        <receiver
++            android:name=".rango.Schedule$Boot"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++            </intent-filter>
++        </receiver>
++
+         <!-- Broadcast receiver that will be notified to reset notifications -->
+         <receiver
+             android:name=".receiver.NotificationReceiver"
+diff --git a/res/layout/conversation_fragment.xml b/res/layout/conversation_fragment.xml
+index 75b9763..5deaab8 100644
+--- a/res/layout/conversation_fragment.xml
++++ b/res/layout/conversation_fragment.xml
+@@ -58,6 +58,22 @@
+                 android:visibility="gone" />
+         </FrameLayout>
+ 
++        <!-- lineage-rango: scheduled messages of this conversation -->
++        <TextView
++            android:id="@+id/rango_scheduled_bar"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:paddingStart="16dp"
++            android:paddingEnd="16dp"
++            android:paddingTop="10dp"
++            android:paddingBottom="10dp"
++            android:background="@color/rango_bar_background"
++            android:textColor="@color/rango_bar_text"
++            android:textSize="14sp"
++            android:maxLines="2"
++            android:ellipsize="end"
++            android:visibility="gone" />
++
+         <!-- Attachments to send, compose message view, media picker. -->
+         <include layout="@layout/compose_message_view"
+             android:id="@+id/message_compose_view_container"
+diff --git a/res/menu/conversation_fragment_select_menu.xml b/res/menu/conversation_fragment_select_menu.xml
+index 2fbccd6..cb80b54 100644
+--- a/res/menu/conversation_fragment_select_menu.xml
++++ b/res/menu/conversation_fragment_select_menu.xml
+@@ -41,6 +41,20 @@
+         android:icon="@drawable/ic_content_copy_light"
+         appcompat:showAsAction="collapseActionView|always"/>
+ 
++    <!-- lineage-rango -->
++    <item
++        android:id="@+id/rango_read_with_claude"
++        android:title="@string/rango_read_with_claude"
++        appcompat:showAsAction="never" />
++    <item
++        android:id="@+id/rango_mark_scam"
++        android:title="@string/rango_mark_scam"
++        appcompat:showAsAction="never" />
++    <item
++        android:id="@+id/rango_not_a_scam"
++        android:title="@string/rango_not_a_scam"
++        appcompat:showAsAction="never" />
++
+     <item
+         android:id="@+id/details_menu"
+         android:title="@string/message_context_menu_view_details"
+diff --git a/res/raw/rango_scam_model b/res/raw/rango_scam_model
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed8363a727c2260006b3059f3120b82b410037ad
+GIT binary patch
+literal 3080
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/res/values-night/colors.xml b/res/values-night/colors.xml
+index 7056b13..c9ab9dd 100644
+--- a/res/values-night/colors.xml
++++ b/res/values-night/colors.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="chips_dropdown_background_pressed">@android:color/system_neutral1_800</color>
++    <color name="chips_dropdown_background_pressed">#475258</color>
+ </resources>
+diff --git a/res/values-night/lineage_colors.xml b/res/values-night/lineage_colors.xml
+index 1958fb2..d8ba994 100644
+--- a/res/values-night/lineage_colors.xml
++++ b/res/values-night/lineage_colors.xml
+@@ -16,14 +16,14 @@
+     limitations under the License.
+ -->
+ <resources>
+-    <color name="lineage_accent">@android:color/system_accent1_100</color>
++    <color name="lineage_accent">#A7C080</color>
+ 
+-    <color name="window_background">@android:color/system_neutral1_900</color>
++    <color name="window_background">#2D353B</color>
+ 
+-    <color name="compose_send_text_background_color">@android:color/system_neutral1_600</color>
++    <color name="compose_send_text_background_color">#3D484D</color>
+ 
+-    <color name="fab_fg_color">@android:color/black</color>
++    <color name="fab_fg_color">#2D353B</color>
+ 
+-    <color name="attachment_bg_color">@android:color/system_neutral1_800</color>
+-    <color name="subject_editor_bubble">@android:color/system_accent1_800</color>
++    <color name="attachment_bg_color">#343F44</color>
++    <color name="subject_editor_bubble">#3D484D</color>
+ </resources>
+diff --git a/res/values-night/rango_everforest.xml b/res/values-night/rango_everforest.xml
+new file mode 100644
+index 0000000..1ab7530
+--- /dev/null
++++ b/res/values-night/rango_everforest.xml
+@@ -0,0 +1,117 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  lineage-rango: Everforest dark (medium) for Messaging, like the terminal, Bench, the art feed
++  and Read with Claude. The app is kept in dark mode (BugleApplication), so these always apply.
++  bg0 #2D353B  bg1 #343F44  bg2 #3D484D  bg3 #475258  bg4 #4F585E
++  bg_green #425047  bg_blue #3A515D  bg_red #514045  bg_yellow #4D4C43  bg_visual #543A48
++  fg #D3C6AA  grey1 #859289  grey2 #9DA9A0
++  green #A7C080  aqua #83C092  blue #7FBBB3  yellow #DBBC7F  orange #E69875  red #E67E80  purple #D699B6
++-->
++<resources>
++    <color name="primary_color">#A7C080</color>
++    <color name="action_bar_title_text_color">#D3C6AA</color>
++    <color name="action_bar_background_color">#343F44</color>
++    <color name="action_bar_background_color_dark">#2D353B</color>
++    <color name="contextual_action_bar_background_color">#3D484D</color>
++    <color name="archived_conversation_action_bar_background_color">#3A515D</color>
++    <color name="archived_conversation_action_bar_background_color_dark">#2D353B</color>
++
++    <color name="conversation_list_item_read">#859289</color>
++    <color name="conversation_list_item_unread">#D3C6AA</color>
++    <color name="conversation_list_error">#E67E80</color>
++    <color name="conversation_list_name">#D3C6AA</color>
++    <color name="conversation_list_details">#9DA9A0</color>
++    <color name="conversation_compose_divider_start">#66000000</color>
++
++    <color name="message_text">#D3C6AA</color>
++    <color name="timestamp_text_outgoing">#9DA9A0</color>
++    <color name="timestamp_text_incoming">#9DA9A0</color>
++    <color name="timestamp_text_failed">#E67E80</color>
++    <color name="compose_send_text_color">#D3C6AA</color>
++    <color name="message_title_text">#D3C6AA</color>
++    <color name="message_download_failed_status_text">#D3C6AA</color>
++    <color name="message_info_text">#9DA9A0</color>
++    <color name="message_info_text_incoming_download_failed">#859289</color>
++    <color name="message_download_failed_timestamp_text">#7FBBB3</color>
++    <color name="message_failed_timestamp_text">#E67E80</color>
++    <color name="message_action_status_text">#D3C6AA</color>
++    <color name="message_action_info_text">#9DA9A0</color>
++    <color name="message_action_timestamp_text">#D3C6AA</color>
++    <color name="background_item_pressed">#33A7C080</color>
++
++    <color name="message_text_color_incoming">#D3C6AA</color>
++    <color name="message_text_color_incoming_download_failed">#859289</color>
++    <color name="message_text_color_outgoing">#D3C6AA</color>
++    <color name="conversation_edge_effect">#4F585E</color>
++    <color name="compose_message_send_color_pressed">#83C092</color>
++    <color name="message_bubble_color_outgoing">#425047</color>
++    <color name="message_bubble_color_incoming">#3D484D</color>
++    <color name="message_error_bubble_color_incoming">#514045</color>
++    <color name="message_audio_button_color_incoming">#D3C6AA</color>
++    <color name="message_bubble_color_selected">#543A48</color>
++    <color name="message_image_selected_tint">#7f2D353B</color>
++
++    <color name="contact_avatar_pressed_color">#40000000</color>
++    <color name="contact_list_text_primary">#D3C6AA</color>
++    <color name="contact_list_text_secondary">#9DA9A0</color>
++    <color name="compose_contact_text">#D3C6AA</color>
++    <color name="compose_contact_faint_text">#9DA9A0</color>
++    <color name="compose_contact_divider">#4F585E</color>
++    <color name="contact_picker_tab_pressed">#475258</color>
++    <color name="contact_picker_tab_underline">#A7C080</color>
++    <color name="contact_picker_background">#2D353B</color>
++    <color name="chips_dropdown_background_activated">#425047</color>
++    <color name="chips_background_color">#475258</color>
++    <color name="chips_text_color">#D3C6AA</color>
++    <color name="attachment_preview_more_items_text_background">#992D353B</color>
++    <color name="letter_tile_font_color">#D3C6AA</color>
++
++    <color name="audio_picker_level_primary_color">#33A7C080</color>
++    <color name="audio_record_control_button_stroke">#4F585E</color>
++    <color name="audio_picker_hint_text_color">#859289</color>
++    <color name="audio_picker_timer_text_color">#D3C6AA</color>
++    <color name="audio_attachment_timer_text_color">#D3C6AA</color>
++    <color name="contact_picker_hint_text_color">#859289</color>
++
++    <color name="notification_accent_color">#A7C080</color>
++    <color name="participant_list_text_primary">#D3C6AA</color>
++    <color name="people_and_options_header_text">#9DA9A0</color>
++    <color name="people_and_options_list_divider">#4F585E</color>
++    <color name="fab_color">#A7C080</color>
++    <color name="message_body_size_text_color">#9DA9A0</color>
++    <color name="mms_indicator_color">#D699B6</color>
++    <color name="list_empty_text">#9DA9A0</color>
++    <color name="unblock_item_text_color">#A7C080</color>
++    <color name="compose_notification_bar_background">#3D484D</color>
++    <color name="sim_selector_text_primary">#D3C6AA</color>
++    <color name="sim_selector_text_secondary">#9DA9A0</color>
++    <color name="sim_selector_background_end">#ee343F44</color>
++    <color name="sim_selector_background_start">#ff343F44</color>
++    <color name="text_highlight_color">#5c6a72</color>
++    <color name="search_view_text_cursor">#A7C080</color>
++    <color name="settings_list_text_primary">#D3C6AA</color>
++    <color name="settings_list_text_secondary">#9DA9A0</color>
++    <color name="group_mms_setting_text_color">#D3C6AA</color>
++    <color name="contact_picker_button_text_color">#A7C080</color>
++    <color name="ripple_material_light">#33D3C6AA</color>
++    <color name="fastscroll_track_color">#33D3C6AA</color>
++    <color name="fastscroll_thumb_color">#859289</color>
++    <color name="fastscroll_preview_text_color">#2D353B</color>
++
++    <!-- per-contact incoming bubbles + avatar tiles: muted Everforest tints, light letters -->
++    <array name="letter_tile_colors">
++        <item>#3A515D</item>
++        <item>#514045</item>
++        <item>#4D4C43</item>
++        <item>#543A48</item>
++        <item>#3B4D4A</item>
++        <item>#475258</item>
++        <item>#4A4A5A</item>
++        <item>#55473D</item>
++    </array>
++
++    <!-- lineage-rango additions -->
++    <color name="rango_warning">#E67E80</color>
++    <color name="rango_bar_background">#3D484D</color>
++    <color name="rango_bar_text">#DBBC7F</color>
++</resources>
+diff --git a/res/values/rango_colors.xml b/res/values/rango_colors.xml
+new file mode 100644
+index 0000000..ae35955
+--- /dev/null
++++ b/res/values/rango_colors.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- lineage-rango additions; the dark (Everforest) values are in values-night/rango_everforest.xml -->
++<resources>
++    <color name="rango_warning">#c0392b</color>
++    <color name="rango_bar_background">#e8f0e0</color>
++    <color name="rango_bar_text">#2d353b</color>
++    <color name="message_bubble_color_incoming">@color/primary_color</color>
++</resources>
+diff --git a/res/values/rango_strings.xml b/res/values/rango_strings.xml
+new file mode 100644
+index 0000000..559f888
+--- /dev/null
++++ b/res/values/rango_strings.xml
+@@ -0,0 +1,37 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- lineage-rango additions (English only) -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <!-- one-time codes -->
++    <string name="rango_copy_code">Copy <xliff:g id="code">%1$s</xliff:g></string>
++    <string name="rango_code_label">One-time code</string>
++    <!-- scam check -->
++    <string name="rango_scam_notification_prefix">⚠ Possible scam · </string>
++    <string name="rango_scam_banner">⚠ Looks like a common scam text. Links are off. Long-press → Not a scam if you know the sender.</string>
++    <string name="rango_not_a_scam">Not a scam (trust sender)</string>
++    <string name="rango_mark_scam">Mark as scam</string>
++    <string name="rango_marked_scam">Marked as scam — similar texts will get the warning</string>
++    <string name="rango_marked_safe">Sender trusted — similar texts won\'t get the warning</string>
++    <!-- Read with Claude -->
++    <string name="rango_read_with_claude">Read with Claude</string>
++    <string name="rango_read_missing">Read with Claude isn\'t installed</string>
++    <!-- scheduled send -->
++    <string name="rango_send_later">Send later…</string>
++    <string name="rango_choose_sim">Choose SIM</string>
++    <string name="rango_sim_and_subject">Choose SIM / add subject</string>
++    <string name="rango_in_one_hour">In 1 hour</string>
++    <string name="rango_tonight">Tonight, <xliff:g id="time">%1$s</xliff:g></string>
++    <string name="rango_tomorrow_morning">Tomorrow, <xliff:g id="time">%1$s</xliff:g></string>
++    <string name="rango_pick_time">Pick date &amp; time…</string>
++    <string name="rango_time_in_past">That time has already passed</string>
++    <string name="rango_schedule_text_only">Only text messages can be scheduled (remove the attachment)</string>
++    <string name="rango_schedule_empty">Write the message first</string>
++    <string name="rango_scheduled_for">Scheduled for <xliff:g id="when">%1$s</xliff:g></string>
++    <string name="rango_scheduled_title">Scheduled messages</string>
++    <string name="rango_send_now">Send now</string>
++    <string name="rango_edit">Edit (back to the compose box)</string>
++    <string name="rango_cancel_scheduled">Cancel this message</string>
++    <plurals name="rango_scheduled_bar">
++        <item quantity="one">🕓 Scheduled <xliff:g id="when">%2$s</xliff:g>: <xliff:g id="text">%3$s</xliff:g></item>
++        <item quantity="other">🕓 <xliff:g id="count">%1$d</xliff:g> scheduled · next <xliff:g id="when">%2$s</xliff:g>: <xliff:g id="text">%3$s</xliff:g></item>
++    </plurals>
++</resources>
+diff --git a/src/com/android/messaging/BugleApplication.java b/src/com/android/messaging/BugleApplication.java
+index 829d4f5..98d6304 100644
+--- a/src/com/android/messaging/BugleApplication.java
++++ b/src/com/android/messaging/BugleApplication.java
+@@ -56,6 +56,19 @@ public class BugleApplication extends Application implements UncaughtExceptionHa
+         Trace.beginSection("app.onCreate");
+         super.onCreate();
+ 
++        // lineage-rango: always dark (Everforest, values-night/rango_everforest.xml), like the
++        // ROM's other apps; per-app night mode reaches every context, the application one too
++        try {
++            final android.app.UiModeManager ui = getSystemService(android.app.UiModeManager.class);
++            final int night = getResources().getConfiguration().uiMode
++                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
++            if (ui != null && night != android.content.res.Configuration.UI_MODE_NIGHT_YES) {
++                ui.setApplicationNightMode(android.app.UiModeManager.MODE_NIGHT_YES);
++            }
++        } catch (final RuntimeException e) {
++            android.util.Log.w("MessagingApp", "night mode: " + e);
++        }
++
+         FactoryImpl.register(getApplicationContext(), this);
+ 
+         sSystemUncaughtExceptionHandler = Thread.getDefaultUncaughtExceptionHandler();
+diff --git a/src/com/android/messaging/datamodel/BugleNotifications.java b/src/com/android/messaging/datamodel/BugleNotifications.java
+index 76b530d..bb6f491 100644
+--- a/src/com/android/messaging/datamodel/BugleNotifications.java
++++ b/src/com/android/messaging/datamodel/BugleNotifications.java
+@@ -53,7 +53,9 @@ import com.android.messaging.R;
+ import com.android.messaging.datamodel.MessageNotificationState.BundledMessageNotificationState;
+ import com.android.messaging.datamodel.MessageNotificationState.ConversationLineInfo;
+ import com.android.messaging.datamodel.MessageNotificationState.MultiConversationNotificationState;
++import com.android.messaging.datamodel.MessageNotificationState.MessageLineInfo;
+ import com.android.messaging.datamodel.MessageNotificationState.MultiMessageNotificationState;
++import com.android.messaging.datamodel.MessageNotificationState.NotificationLineInfo;
+ import com.android.messaging.datamodel.action.MarkAsReadAction;
+ import com.android.messaging.datamodel.action.MarkAsSeenAction;
+ import com.android.messaging.datamodel.action.RedownloadMmsAction;
+@@ -738,6 +740,7 @@ public class BugleNotifications {
+ 
+             addDownloadMmsAction(notifBuilder, wearableExtender, notificationState);
+             addWearableVoiceReplyAction(notifBuilder, wearableExtender, notificationState);
++            addCopyCodeAction(notifBuilder, notificationState);
+         }
+ 
+         // Apply the wearable options and build & post the notification
+@@ -807,6 +810,30 @@ public class BugleNotifications {
+         wearableExtender.addAction(wearActionBuilder.build());
+     }
+ 
++    // lineage-rango: "Copy 123456" when the newest text of the conversation has a one-time code
++    private static void addCopyCodeAction(final NotificationCompat.Builder notifBuilder,
++            final NotificationState notificationState) {
++        if (!(notificationState instanceof MultiMessageNotificationState)) {
++            return;
++        }
++        final MultiMessageNotificationState state =
++                (MultiMessageNotificationState) notificationState;
++        if (state.mConvList.mConvInfos.size() != 1) {
++            return;
++        }
++        final java.util.List<CharSequence> texts = new java.util.ArrayList<>();
++        for (final NotificationLineInfo line : state.mConvList.mConvInfos.get(0).mLineInfos) {
++            if (line instanceof MessageLineInfo) {
++                texts.add(((MessageLineInfo) line).mText);
++            }
++        }
++        if (!texts.isEmpty()) {
++            // only the newest text: an old code further down shouldn't get the button
++            com.android.messaging.rango.CopyCode.addAction(Factory.get().getApplicationContext(),
++                    notifBuilder, texts.subList(0, 1));
++        }
++    }
++
+     private static void addDownloadMmsAction(final NotificationCompat.Builder notifBuilder,
+             final WearableExtender wearableExtender, final NotificationState notificationState) {
+         if (!(notificationState instanceof MultiMessageNotificationState)) {
+diff --git a/src/com/android/messaging/datamodel/MessageNotificationState.java b/src/com/android/messaging/datamodel/MessageNotificationState.java
+index cece072..e3c3ef6 100644
+--- a/src/com/android/messaging/datamodel/MessageNotificationState.java
++++ b/src/com/android/messaging/datamodel/MessageNotificationState.java
+@@ -921,6 +921,11 @@ public abstract class MessageNotificationState extends NotificationState {
+                             attachmentUri = messagePartData.getContentUri();
+                             attachmentType = messagePartData.getContentType();
+                         }
++                        // lineage-rango: TPU scam check flagged this one
++                        if (com.android.messaging.rango.Scam.flagged(context, messageId)) {
++                            text = context.getString(R.string.rango_scam_notification_prefix)
++                                    + (text != null ? text : "");
++                        }
+                         currConvInfo.mLineInfos.add(new MessageLineInfo(currConvInfo.mIsGroup,
+                                 authorFullName, authorFirstName, text,
+                                 attachmentUri, attachmentType, isManualDownloadNeeded, messageId));
+diff --git a/src/com/android/messaging/datamodel/action/InsertNewMessageAction.java b/src/com/android/messaging/datamodel/action/InsertNewMessageAction.java
+index 754b58c..a356d42 100644
+--- a/src/com/android/messaging/datamodel/action/InsertNewMessageAction.java
++++ b/src/com/android/messaging/datamodel/action/InsertNewMessageAction.java
+@@ -63,6 +63,15 @@ public class InsertNewMessageAction extends Action implements Parcelable {
+         action.start();
+     }
+ 
++    // lineage-rango: scheduled send — the conversation's draft may hold something new by then
++    private static final String KEY_KEEP_DRAFT = "rango_keep_draft";
++
++    public static void insertNewMessageKeepingDraft(final MessageData message) {
++        final InsertNewMessageAction action = new InsertNewMessageAction(message);
++        action.actionParameters.putBoolean(KEY_KEEP_DRAFT, true);
++        action.start();
++    }
++
+     /**
+      * Insert message (no listener) with a given non-default subId.
+      */
+@@ -176,8 +185,10 @@ public class InsertNewMessageAction extends Action implements Parcelable {
+             }
+ 
+             // Can now clear draft from conversation (deleting attachments if necessary)
+-            BugleDatabaseOperations.updateDraftMessageData(db, conversationId,
+-                    null /* message */, BugleDatabaseOperations.UPDATE_MODE_CLEAR_DRAFT);
++            if (!actionParameters.getBoolean(KEY_KEEP_DRAFT, false)) {
++                BugleDatabaseOperations.updateDraftMessageData(db, conversationId,
++                        null /* message */, BugleDatabaseOperations.UPDATE_MODE_CLEAR_DRAFT);
++            }
+         } else {
+             final long timestampRoundedToSecond = 1000 * ((timestamp + 500) / 1000);
+             // Write place holder message directly referencing parts from the draft
+@@ -186,8 +197,10 @@ public class InsertNewMessageAction extends Action implements Parcelable {
+ 
+             // Can now clear draft from conversation (preserving attachments which are now
+             // referenced by messageToSend)
+-            BugleDatabaseOperations.updateDraftMessageData(db, conversationId,
+-                    messageToSend, BugleDatabaseOperations.UPDATE_MODE_CLEAR_DRAFT);
++            if (!actionParameters.getBoolean(KEY_KEEP_DRAFT, false)) {
++                BugleDatabaseOperations.updateDraftMessageData(db, conversationId,
++                        messageToSend, BugleDatabaseOperations.UPDATE_MODE_CLEAR_DRAFT);
++            }
+         }
+         MessagingContentProvider.notifyConversationListChanged();
+         ProcessPendingMessagesAction.scheduleProcessPendingMessagesAction(false, this);
+diff --git a/src/com/android/messaging/datamodel/action/ProcessDownloadedMmsAction.java b/src/com/android/messaging/datamodel/action/ProcessDownloadedMmsAction.java
+index e6dbefe..413023e 100644
+--- a/src/com/android/messaging/datamodel/action/ProcessDownloadedMmsAction.java
++++ b/src/com/android/messaging/datamodel/action/ProcessDownloadedMmsAction.java
+@@ -436,6 +436,9 @@ public class ProcessDownloadedMmsAction extends Action {
+         boolean messageInObservableConversation;
+         String conversationId = null;
+         MessageData message = null;
++        // lineage-rango: for the TPU scam check after the transaction
++        String rangoFrom = null;
++        boolean rangoBlocked = false;
+         final DatabaseWrapper db = DataModel.get().getDatabase();
+         db.beginTransaction();
+         try {
+@@ -463,6 +466,8 @@ public class ProcessDownloadedMmsAction extends Action {
+                 }
+                 final boolean blockedSender = BugleDatabaseOperations.isBlockedDestination(
+                         db, sender.getNormalizedDestination());
++                rangoFrom = from;
++                rangoBlocked = blockedSender;
+                 conversationId = BugleDatabaseOperations.getOrCreateConversationFromThreadId(db,
+                         mms.mThreadId, blockedSender, subId);
+ 
+@@ -546,6 +551,11 @@ public class ProcessDownloadedMmsAction extends Action {
+                     null, null);
+         }
+ 
++        // lineage-rango: MMS (incl. group texts) get the same TPU scam check as SMS
++        if (message != null && rangoFrom != null && !rangoBlocked) {
++            com.android.messaging.rango.Scam.check(context, message.getMessageId(), conversationId,
++                    rangoFrom, message.getMessageText());
++        }
+         // Show a notification to let the user know a new message has arrived
+         BugleNotifications.update(false /*silent*/, conversationId, BugleNotifications.UPDATE_ALL);
+ 
+diff --git a/src/com/android/messaging/datamodel/action/ReceiveSmsMessageAction.java b/src/com/android/messaging/datamodel/action/ReceiveSmsMessageAction.java
+index a45a9a7..c46e7e7 100644
+--- a/src/com/android/messaging/datamodel/action/ReceiveSmsMessageAction.java
++++ b/src/com/android/messaging/datamodel/action/ReceiveSmsMessageAction.java
+@@ -171,6 +171,11 @@ public class ReceiveSmsMessageAction extends Action implements Parcelable {
+                         + "secondary user.");
+             }
+         }
++        // lineage-rango: scam check on the TPU (waits ≤ 2.5 s so the notification can carry it)
++        if (message != null && !blocked) {
++            com.android.messaging.rango.Scam.check(context, message.getMessageId(), conversationId,
++                    address, message.getMessageText());
++        }
+         // Show a notification to let the user know a new message has arrived
+         BugleNotifications.update(false/*silent*/, conversationId, BugleNotifications.UPDATE_ALL);
+ 
+diff --git a/src/com/android/messaging/rango/CopyCode.java b/src/com/android/messaging/rango/CopyCode.java
+new file mode 100644
+index 0000000..e3af583
+--- /dev/null
++++ b/src/com/android/messaging/rango/CopyCode.java
+@@ -0,0 +1,58 @@
++/*
++ * lineage-rango: "Copy code" notification action.
++ * Apache-2.0, like the rest of Messaging.
++ */
++package com.android.messaging.rango;
++
++import android.app.PendingIntent;
++import android.content.BroadcastReceiver;
++import android.content.ClipData;
++import android.content.ClipDescription;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.content.Intent;
++import android.os.PersistableBundle;
++
++import androidx.core.app.NotificationCompat;
++
++import com.android.messaging.R;
++
++/**
++ * Adds "Copy 482917" to a message notification whose newest text carries a one-time code
++ * ({@link Otp}); tapping it puts the digits on the clipboard marked sensitive (hidden in the
++ * clipboard preview). The receiver isn't exported: only our own PendingIntent reaches it.
++ */
++public final class CopyCode extends BroadcastReceiver {
++    private static final String ACTION = "com.android.messaging.rango.COPY_CODE";
++    private static final String EXTRA_CODE = "code";
++
++    /** adds the action if one of the texts (newest first) has a code; true if added */
++    public static boolean addAction(Context c, NotificationCompat.Builder b, Iterable<CharSequence> newestFirst) {
++        String code = null;
++        for (CharSequence t : newestFirst) {
++            if (t == null) continue;
++            code = Otp.find(t.toString());
++            if (code != null) break;
++        }
++        if (code == null) return false;
++        Intent i = new Intent(c, CopyCode.class).setAction(ACTION).putExtra(EXTRA_CODE, code)
++                .setData(android.net.Uri.parse("rango-code:" + code));
++        PendingIntent pi = PendingIntent.getBroadcast(c, 0, i,
++                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++        b.addAction(new NotificationCompat.Action.Builder(R.drawable.ic_content_copy_light,
++                c.getString(R.string.rango_copy_code, code), pi).build());
++        return true;
++    }
++
++    @Override
++    public void onReceive(Context c, Intent intent) {
++        if (!ACTION.equals(intent.getAction())) return;
++        String code = intent.getStringExtra(EXTRA_CODE);
++        if (code == null || !code.matches("\\d{3,8}")) return;
++        ClipData clip = ClipData.newPlainText(c.getString(R.string.rango_code_label), code);
++        PersistableBundle extras = new PersistableBundle();
++        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
++        clip.getDescription().setExtras(extras);
++        c.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
++    }
++}
+diff --git a/src/com/android/messaging/rango/Otp.java b/src/com/android/messaging/rango/Otp.java
+new file mode 100644
+index 0000000..f4332c4
+--- /dev/null
++++ b/src/com/android/messaging/rango/Otp.java
+@@ -0,0 +1,58 @@
++/*
++ * lineage-rango: one-time codes in incoming texts ("Copy code" in the notification).
++ * Apache-2.0, like the rest of Messaging.
++ */
++package com.android.messaging.rango;
++
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * Finds the one-time code in a text such as "Your Google verification code is 593821",
++ * "G-208374 is your Google verification code" or "WhatsApp code: 482-117". A code is 4–8
++ * digits (or 3+3 with a dash/space) in a message that says code / OTP / verification / PIN /
++ * login …, not part of an amount, time, date, phone number, card or order number. The digits
++ * closest to such a word win. Returns digits only (what code fields expect), or null.
++ */
++public final class Otp {
++    private static final Pattern KEYWORD = Pattern.compile(
++            "(?i)(?<![a-z])(codes?|otp|passcode|pass code|verification|verify|pin|one[- ]time"
++            + "|log[- ]?in|sign[- ]?in|security|confirm\\w*|authenticat\\w*|2fa|mfa|token)(?![a-z])");
++    // no digits/letters/$/:/# or "-" right before; no letter, digit, "/", "%", ":", "-" after,
++    // and no "." / "," followed by a digit (amounts, decimals)
++    private static final Pattern CANDIDATE = Pattern.compile(
++            "(?<![\\w$€£/:#+-])(?<!\\d[.,])(?:[A-Z]{1,3}-)?(\\d{3}[- ]\\d{3}|\\d{4,8})(?![\\w/%:-])(?![.,]\\d)");
++    // digits that are clearly something else when these words come right before them
++    private static final Pattern NOT_A_CODE_BEFORE = Pattern.compile(
++            "(?i)(ending( in)?|last ?4|acct|account|card|order|ref(erence)?|no\\.?|number|ext\\.?|x|\\bin|ticket|flight|zip|box|apt|suite|unit)\\s*$");
++
++    private Otp() { }
++
++    public static String find(String text) {
++        if (text == null || text.length() > 600) return null;
++        Matcher k = KEYWORD.matcher(text);
++        java.util.List<int[]> keys = new java.util.ArrayList<>();
++        while (k.find()) keys.add(new int[] {k.start(), k.end()});
++        if (keys.isEmpty()) return null;
++        Matcher m = CANDIDATE.matcher(text);
++        String best = null;
++        int bestDist = Integer.MAX_VALUE;
++        while (m.find()) {
++            String before = text.substring(Math.max(0, m.start() - 14), m.start());
++            if (NOT_A_CODE_BEFORE.matcher(before).find()) continue;
++            String digits = m.group(1).replaceAll("[- ]", "");
++            if (digits.length() == 4 && digits.matches("(19|20)\\d\\d")
++                    && !text.substring(Math.max(0, m.start() - 20), m.start()).matches("(?is).*(code|otp|pin)\\W*(is)?\\W*$")) {
++                continue;                     // a year, unless it directly follows "code"
++            }
++            int dist = Integer.MAX_VALUE;
++            for (int[] kk : keys) {
++                int d = m.start() >= kk[1] ? m.start() - kk[1] : kk[0] >= m.end() ? kk[0] - m.end() : 0;
++                dist = Math.min(dist, d);
++            }
++            if (dist > 60) continue;
++            if (dist < bestDist) { best = digits; bestDist = dist; }
++        }
++        return best;
++    }
++}
+diff --git a/src/com/android/messaging/rango/Scam.java b/src/com/android/messaging/rango/Scam.java
+new file mode 100644
+index 0000000..ef18f81
+--- /dev/null
++++ b/src/com/android/messaging/rango/Scam.java
+@@ -0,0 +1,365 @@
++/*
++ * lineage-rango: scam warning for incoming texts, scored on the phone's TPU.
++ * Apache-2.0, like the rest of Messaging.
++ */
++package com.android.messaging.rango;
++
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.database.Cursor;
++import android.net.LocalSocket;
++import android.net.LocalSocketAddress;
++import android.net.Uri;
++import android.os.SystemClock;
++import android.provider.ContactsContract;
++import android.text.TextUtils;
++import android.util.Log;
++
++import com.android.messaging.R;
++import com.android.messaging.datamodel.BugleNotifications;
++import com.android.messaging.datamodel.MessagingContentProvider;
++
++import java.io.DataInputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.charset.StandardCharsets;
++import java.util.HashSet;
++import java.util.Set;
++import java.util.regex.Pattern;
++
++/**
++ * "Possible scam" for incoming SMS. Nothing leaves the phone: the text is embedded by the TPU
++ * embedding server in Nix-on-Droid (@lineage.rango.tpu-embed, EmbeddingGemma 2, the server the
++ * art feed and Bench use; it accepts priv_app peers — hence Messaging is privileged in this
++ * ROM) and scored by a logistic regression shipped in res/raw/rango_scam_model (trained in
++ * lineage-rango docs/messaging.md: UCI SMS Spam Collection + modern US smishing
++ * patterns; held-out test 2026-12-06: AUC 0.88, at 0.85 → 21/32 scams, 2/30 normal texts).
++ *
++ * The text score alone mistakes real business texts (codes, bank alerts) for scams, so the
++ * sender decides first: contacts and senders marked "Not a scam" are never checked, a code
++ * message without a link is never flagged, short codes (businesses) need a much higher score.
++ * Only a flag + the sender are stored (SharedPreferences), never the text or the score.
++ *
++ * If the embedding server isn't running, NixBridge starts it (signature permission
++ * START_TPU_EMBED — Messaging itself can't run commands in Nix-on-Droid, on purpose: it parses
++ * MMS from strangers). Without Nix-on-Droid / the model nothing is flagged.
++ */
++public final class Scam {
++    private static final String TAG = "RangoScam";
++    private static final String SOCKET = "lineage.rango.tpu-embed";
++    private static final String PREFS = "rango_scam";
++    static final float THRESHOLD = 0.85f;
++    static final float SHORT_CODE_THRESHOLD = 0.97f;
++    /** how long a new message's notification waits for the verdict */
++    private static final long INLINE_WAIT_MS = 2500;
++    /** total time for one check (server start included); a late "scam" updates silently */
++    private static final long TOTAL_MS = 20_000;
++
++    private static final Pattern LINK = Pattern.compile(
++            "(?i)(https?://|www\\.|\\bwa\\.me/|\\bt\\.me/|\\b[a-z0-9-]+(\\.[a-z0-9-]+)*\\."
++            + "(com|net|org|info|top|xyz|cc|vip|win|club|biz|app|io|co|cn|ru|help|gift|services|"
++            + "support|online|site|live|shop|link|click|me|us|ly|gl)\\b)");
++
++    private static float[] sWeights;
++    private static float sBias;
++
++    private Scam() { }
++
++    /**
++     * Check a new incoming SMS. Blocks at most INLINE_WAIT_MS (call it before the notification
++     * is posted, off the main thread); finishes in the background otherwise and then refreshes
++     * the notification and the conversation if the message was flagged.
++     */
++    public static void check(final Context c, final String messageId, final String conversationId,
++            final String sender, final String text) {
++        if (TextUtils.isEmpty(messageId) || TextUtils.isEmpty(text) || TextUtils.isEmpty(sender)) return;
++        final Context app = c.getApplicationContext();
++        final java.util.concurrent.CountDownLatch verdict = new java.util.concurrent.CountDownLatch(1);
++        final java.util.concurrent.atomic.AtomicBoolean late = new java.util.concurrent.atomic.AtomicBoolean();
++        new Thread(() -> {
++            boolean flagged = false;
++            try {
++                flagged = evaluate(app, messageId, sender, text);   // stores the flag first
++            } catch (RuntimeException e) {
++                Log.w(TAG, "check failed", e);
++            }
++            verdict.countDown();
++            // If the caller gave up waiting, its notification may lack the warning: refresh
++            // quietly. (If it gave up just after this point, the flag is already stored and
++            // the notification it is about to post shows it.)
++            if (flagged && late.get()) {
++                BugleNotifications.update(true /* silent */, conversationId, BugleNotifications.UPDATE_ALL);
++                MessagingContentProvider.notifyMessagesChanged(conversationId);
++            }
++        }, "rango-scam").start();
++        try {
++            if (!verdict.await(INLINE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) late.set(true);
++        } catch (InterruptedException e) {
++            late.set(true);
++            Thread.currentThread().interrupt();
++        }
++    }
++
++    private static boolean evaluate(Context c, String messageId, String sender, String text) {
++        String who = normalize(sender);
++        if (trusted(c, who)) return false;
++        if (isContact(c, sender)) return false;
++        boolean link = LINK.matcher(text).find();
++        if (!link && Otp.find(text) != null) return false;          // a plain code message
++        float threshold = isShortCode(sender) ? SHORT_CODE_THRESHOLD : THRESHOLD;
++        float[] w = weights(c);
++        if (w == null) return false;
++        float[] v = embed(c, oneLine(text), SystemClock.elapsedRealtime() + TOTAL_MS);
++        if (v == null || v.length != w.length) {
++            Log.i(TAG, "no verdict for message " + messageId + " (embedding unavailable)");
++            return false;
++        }
++        float[] u = unit(v);
++        if (u == null) return false;
++        double dot = 0;
++        for (int i = 0; i < u.length; i++) dot += u[i] * w[i];
++        double p = 1 / (1 + Math.exp(-(dot + sBias)));
++        boolean flag = p >= threshold;
++        // your own labels win when a text is very close to one you marked (on-device, no retraining)
++        float[] best = {0};
++        Boolean mine = nearestLabel(c, u, best);
++        if (mine != null) flag = mine;
++        Log.i(TAG, "message " + messageId + ": " + (flag ? "flagged" : "ok")
++                + String.format(java.util.Locale.US, " (%.2f, threshold %.2f%s%s)", p, threshold, link ? ", link" : "",
++                        mine == null ? "" : String.format(java.util.Locale.US, ", your label %s at %.2f", mine ? "scam" : "safe", best[0])));
++        if (flag) prefs(c).edit().putString("f:" + messageId, who).apply();
++        return flag;
++    }
++
++    /** true if this message got the warning and its sender hasn't been marked "Not a scam" */
++    public static boolean flagged(Context c, String messageId) {
++        if (messageId == null) return false;
++        SharedPreferences p = prefs(c);
++        String who = p.getString("f:" + messageId, null);
++        return who != null && !p.getStringSet("trusted", java.util.Collections.emptySet()).contains(who);
++    }
++
++    // ---- your own labels ("Mark as scam" / "Not a scam") ----
++    // Kept in this app's files only: label + the text's embedding (768 floats), never the text.
++    // At most MAX_EXAMPLES, oldest dropped first. A new text whose embedding is within SIMILAR
++    // (cosine) of a labelled one takes that label instead of the shipped model's verdict.
++    private static final String EXAMPLES = "rango_scam_examples.bin";
++    private static final int MAX_EXAMPLES = 500;
++    static final float SIMILAR = 0.90f;
++    private static java.util.List<float[]> sExamples;     // [label (1 scam / 0 safe), v0 … vN-1]
++
++    /**
++     * Learn from the user: scam = "Mark as scam" (the message gets the warning, the sender is no
++     * longer trusted), else "Not a scam" (sender trusted, its warnings disappear). Embeds the text
++     * on the TPU in the background; done (may be null) runs afterwards on that thread.
++     */
++    public static void learn(Context c, String messageId, String sender, String text, boolean scam, Runnable done) {
++        final Context app = c.getApplicationContext();
++        String who = normalize(sender);
++        SharedPreferences p = prefs(app);
++        Set<String> t = new HashSet<>(p.getStringSet("trusted", java.util.Collections.emptySet()));
++        SharedPreferences.Editor e = p.edit();
++        if (scam) {
++            t.remove(who);
++            if (messageId != null) e.putString("f:" + messageId, who);
++        } else {
++            t.add(who);
++        }
++        e.putStringSet("trusted", t).apply();
++        new Thread(() -> {
++            try {
++                float[] v = TextUtils.isEmpty(text) ? null
++                        : embed(app, oneLine(text), SystemClock.elapsedRealtime() + TOTAL_MS);
++                float[] u = v == null ? null : unit(v);
++                if (u != null) addExample(app, u, scam);
++                Log.i(TAG, (scam ? "marked as scam" : "marked as safe") + (u != null ? " (example kept)" : " (no embedding)"));
++            } catch (RuntimeException ex) {
++                Log.w(TAG, "learn", ex);
++            }
++            if (done != null) done.run();
++        }, "rango-scam-learn").start();
++    }
++
++    private static float[] unit(float[] v) {
++        double n = 0;
++        for (float x : v) n += x * x;
++        n = Math.sqrt(n);
++        if (n == 0) return null;
++        float[] u = new float[v.length];
++        for (int i = 0; i < v.length; i++) u[i] = (float) (v[i] / n);
++        return u;
++    }
++
++    private static synchronized java.util.List<float[]> examples(Context c) {
++        if (sExamples != null) return sExamples;
++        sExamples = new java.util.ArrayList<>();
++        java.io.File f = new java.io.File(c.getFilesDir(), EXAMPLES);
++        if (!f.exists()) return sExamples;
++        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(f)))) {
++            while (true) {
++                int dim = in.readInt();
++                if (dim <= 0 || dim > 4096) break;
++                float[] r = new float[dim + 1];
++                for (int i = 0; i <= dim; i++) r[i] = in.readFloat();
++                sExamples.add(r);
++            }
++        } catch (java.io.EOFException ignored) {
++        } catch (IOException e) {
++            Log.w(TAG, "examples: " + e);
++        }
++        return sExamples;
++    }
++
++    private static synchronized void addExample(Context c, float[] u, boolean scam) {
++        java.util.List<float[]> ex = examples(c);
++        float[] r = new float[u.length + 1];
++        r[0] = scam ? 1 : 0;
++        System.arraycopy(u, 0, r, 1, u.length);
++        ex.add(r);
++        while (ex.size() > MAX_EXAMPLES) ex.remove(0);
++        java.io.File f = new java.io.File(c.getFilesDir(), EXAMPLES);
++        java.io.File tmp = new java.io.File(c.getFilesDir(), EXAMPLES + ".tmp");
++        try (java.io.DataOutputStream out = new java.io.DataOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(tmp)))) {
++            for (float[] e : ex) {
++                out.writeInt(e.length - 1);
++                for (float x : e) out.writeFloat(x);
++            }
++        } catch (IOException e) {
++            Log.w(TAG, "examples: " + e);
++            return;
++        }
++        if (!tmp.renameTo(f)) Log.w(TAG, "examples: rename failed");
++    }
++
++    /** label of the most similar labelled example if within SIMILAR, else null; best[0] = its cosine */
++    private static synchronized Boolean nearestLabel(Context c, float[] u, float[] best) {
++        float top = -1;
++        float[] hit = null;
++        for (float[] e : examples(c)) {
++            if (e.length - 1 != u.length) continue;
++            float d = 0;
++            for (int i = 0; i < u.length; i++) d += u[i] * e[i + 1];
++            if (d > top) { top = d; hit = e; }
++        }
++        best[0] = top;
++        return hit != null && top >= SIMILAR ? hit[0] > 0.5f : null;
++    }
++
++    /** "Not a scam": this sender is never checked again and its warnings disappear */
++    public static void trust(Context c, String sender) {
++        SharedPreferences p = prefs(c);
++        Set<String> s = new HashSet<>(p.getStringSet("trusted", java.util.Collections.emptySet()));
++        s.add(normalize(sender));
++        p.edit().putStringSet("trusted", s).apply();
++    }
++
++    private static boolean trusted(Context c, String who) {
++        return prefs(c).getStringSet("trusted", java.util.Collections.emptySet()).contains(who);
++    }
++
++    private static SharedPreferences prefs(Context c) {
++        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    static String normalize(String sender) {
++        if (sender == null) return "";
++        if (sender.contains("@")) return sender.trim().toLowerCase(java.util.Locale.ROOT);
++        String d = sender.replaceAll("[^0-9]", "");
++        if (d.length() == 11 && d.startsWith("1")) d = d.substring(1);
++        return d.isEmpty() ? sender.trim().toLowerCase(java.util.Locale.ROOT) : d;
++    }
++
++    /** 3–6 digit senders (and letters-only names) are businesses' short codes */
++    static boolean isShortCode(String sender) {
++        if (sender.contains("@")) return false;
++        String s = sender.replaceAll("[\\s()-]", "");
++        if (s.matches("[A-Za-z][A-Za-z0-9 ]{1,10}")) return true;
++        return s.matches("\\d{3,6}");
++    }
++
++    private static boolean isContact(Context c, String sender) {
++        if (sender.contains("@")) {
++            Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Email.CONTENT_LOOKUP_URI, Uri.encode(sender));
++            return exists(c, u);
++        }
++        Uri u = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(sender));
++        return exists(c, u);
++    }
++
++    private static boolean exists(Context c, Uri u) {
++        try (Cursor cur = c.getContentResolver().query(u, new String[] {"_id"}, null, null, null)) {
++            return cur != null && cur.moveToFirst();
++        } catch (RuntimeException e) {
++            return false;   // no contacts permission: treat as unknown
++        }
++    }
++
++    static String oneLine(String t) {
++        String s = t.replaceAll("\\s+", " ").trim();
++        return s.length() > 1000 ? s.substring(0, 1000) : s;
++    }
++
++    private static synchronized float[] weights(Context c) {
++        if (sWeights != null) return sWeights;
++        try (InputStream in = c.getResources().openRawResource(R.raw.rango_scam_model)) {
++            byte[] b = in.readAllBytes();
++            ByteBuffer bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
++            int dim = bb.getInt();
++            if (dim <= 0 || b.length != 4 + 4 * dim + 4) throw new IOException("bad model size " + b.length);
++            float[] w = new float[dim];
++            for (int i = 0; i < dim; i++) w[i] = bb.getFloat();
++            sBias = bb.getFloat();
++            sWeights = w;
++        } catch (IOException | RuntimeException e) {
++            Log.w(TAG, "scam model: " + e);
++        }
++        return sWeights;
++    }
++
++    // ---- TPU embedding server ----
++
++    private static float[] embed(Context c, String text, long deadline) {
++        boolean asked = false;
++        while (SystemClock.elapsedRealtime() < deadline) {
++            try (LocalSocket s = new LocalSocket()) {
++                s.connect(new LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
++                s.setSoTimeout(5000);
++                OutputStream out = s.getOutputStream();
++                out.write(("T " + text + "\n").getBytes(StandardCharsets.UTF_8));
++                out.flush();
++                DataInputStream in = new DataInputStream(s.getInputStream());
++                byte[] h = new byte[4];
++                in.readFully(h);
++                int dim = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN).getInt();
++                if (dim <= 0 || dim > 4096) return null;
++                byte[] b = new byte[4 * dim];
++                in.readFully(b);
++                float[] v = new float[dim];
++                ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(v);
++                return v;
++            } catch (IOException e) {
++                if (!asked) {
++                    asked = true;
++                    askNixBridge(c);
++                }
++                SystemClock.sleep(300);
++            }
++        }
++        return null;
++    }
++
++    private static void askNixBridge(Context c) {
++        try {
++            c.sendBroadcast(new Intent("lineage.rango.nixbridge.START_TPU_EMBED")
++                    .setComponent(new ComponentName("lineage.rango.nixbridge",
++                            "lineage.rango.nixbridge.TpuEmbedStart")));
++        } catch (RuntimeException e) {
++            Log.w(TAG, "NixBridge: " + e);
++        }
++    }
++}
+diff --git a/src/com/android/messaging/rango/Schedule.java b/src/com/android/messaging/rango/Schedule.java
+new file mode 100644
+index 0000000..1550b35
+--- /dev/null
++++ b/src/com/android/messaging/rango/Schedule.java
+@@ -0,0 +1,177 @@
++/*
++ * lineage-rango: scheduled send ("Send later…" on a long press of Send).
++ * Apache-2.0, like the rest of Messaging.
++ */
++package com.android.messaging.rango;
++
++import android.app.AlarmManager;
++import android.app.PendingIntent;
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.text.format.DateUtils;
++import android.util.Log;
++
++import com.android.messaging.datamodel.action.InsertNewMessageAction;
++import com.android.messaging.datamodel.data.MessageData;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * Text messages to send later. Kept in this app's SharedPreferences (text, conversation, time)
++ * until sent or cancelled; an exact alarm per message (USE_EXACT_ALARM) wakes {@link Alarm},
++ * which sends it like the Send button does — except that the conversation's current draft is
++ * kept (InsertNewMessageAction.insertNewMessageKeepingDraft). After a reboot or an update
++ * {@link Boot} re-arms everything; messages whose time passed while the phone was off go out
++ * then. Attachments aren't supported (their files live in a scratch area that is cleared).
++ */
++public final class Schedule {
++    private static final String TAG = "RangoSchedule";
++    static final String PREFS = "rango_schedule";
++    private static final String KEY = "items";
++    private static final String ACTION_SEND = "com.android.messaging.rango.SEND_SCHEDULED";
++    private static final String EXTRA_ID = "id";
++
++    public static final class Item {
++        public final long id, at;
++        public final String conversationId, selfId, text, subject;
++        public final boolean mms;
++
++        public Item(long id, long at, String conversationId, String selfId, String text, String subject, boolean mms) {
++            this.id = id; this.at = at; this.conversationId = conversationId; this.selfId = selfId;
++            this.text = text; this.subject = subject; this.mms = mms;
++        }
++
++        JSONObject json() throws JSONException {
++            return new JSONObject().put("id", id).put("at", at).put("conv", conversationId)
++                    .put("self", selfId == null ? JSONObject.NULL : selfId).put("text", text)
++                    .put("subject", subject == null ? "" : subject).put("mms", mms);
++        }
++
++        static Item of(JSONObject o) {
++            return new Item(o.optLong("id"), o.optLong("at"), o.optString("conv"),
++                    o.isNull("self") ? null : o.optString("self"), o.optString("text"),
++                    o.optString("subject"), o.optBoolean("mms"));
++        }
++
++        public String when(Context c) {
++            return DateUtils.formatDateTime(c, at, DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_SHOW_WEEKDAY
++                    | DateUtils.FORMAT_ABBREV_WEEKDAY | DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH);
++        }
++    }
++
++    private Schedule() { }
++
++    public static SharedPreferences prefs(Context c) {
++        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    private static synchronized List<Item> all(Context c) {
++        List<Item> out = new ArrayList<>();
++        try {
++            JSONArray a = new JSONArray(prefs(c).getString(KEY, "[]"));
++            for (int i = 0; i < a.length(); i++) out.add(Item.of(a.getJSONObject(i)));
++        } catch (JSONException e) {
++            Log.w(TAG, "store: " + e);
++        }
++        return out;
++    }
++
++    private static synchronized void save(Context c, List<Item> items) {
++        JSONArray a = new JSONArray();
++        try {
++            for (Item i : items) a.put(i.json());
++        } catch (JSONException e) {
++            Log.w(TAG, "store: " + e);
++        }
++        prefs(c).edit().putString(KEY, a.toString()).commit();
++    }
++
++    /** scheduled messages of one conversation, earliest first */
++    public static List<Item> forConversation(Context c, String conversationId) {
++        List<Item> out = new ArrayList<>();
++        for (Item i : all(c)) if (i.conversationId.equals(conversationId)) out.add(i);
++        out.sort((x, y) -> Long.compare(x.at, y.at));
++        return out;
++    }
++
++    public static synchronized Item add(Context c, long at, String conversationId, String selfId,
++            String text, String subject, boolean mms) {
++        List<Item> items = all(c);
++        long id = System.currentTimeMillis();
++        for (Item i : items) id = Math.max(id, i.id + 1);
++        Item item = new Item(id, at, conversationId, selfId, text, subject, mms);
++        items.add(item);
++        save(c, items);
++        arm(c, item);
++        Log.i(TAG, "scheduled " + id + " for " + item.when(c));
++        return item;
++    }
++
++    /** removes it (and its alarm); returns it, or null if it was already sent/cancelled */
++    public static synchronized Item remove(Context c, long id) {
++        List<Item> items = all(c);
++        Item found = null;
++        for (Item i : items) if (i.id == id) found = i;
++        if (found == null) return null;
++        items.remove(found);
++        save(c, items);
++        c.getSystemService(AlarmManager.class).cancel(pending(c, id));
++        return found;
++    }
++
++    public static void sendNow(Context c, long id) {
++        Item i = remove(c, id);
++        if (i == null) return;
++        MessageData m = i.mms
++                ? MessageData.createDraftMmsMessage(i.conversationId, i.selfId, i.text, i.subject)
++                : MessageData.createDraftSmsMessage(i.conversationId, i.selfId, i.text);
++        InsertNewMessageAction.insertNewMessageKeepingDraft(m);
++        Log.i(TAG, "sent scheduled " + id);
++    }
++
++    private static PendingIntent pending(Context c, long id) {
++        Intent i = new Intent(c, Alarm.class).setAction(ACTION_SEND).putExtra(EXTRA_ID, id)
++                .setData(android.net.Uri.parse("rango-schedule:" + id));   // one PendingIntent per message
++        return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++    }
++
++    private static void arm(Context c, Item item) {
++        AlarmManager am = c.getSystemService(AlarmManager.class);
++        PendingIntent pi = pending(c, item.id);
++        if (am.canScheduleExactAlarms()) {
++            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.at, pi);
++        } else {
++            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.at, pi);
++        }
++    }
++
++    /** the alarm (not exported) */
++    public static final class Alarm extends BroadcastReceiver {
++        @Override
++        public void onReceive(Context c, Intent intent) {
++            if (!ACTION_SEND.equals(intent.getAction())) return;
++            sendNow(c, intent.getLongExtra(EXTRA_ID, -1));
++        }
++    }
++
++    /** after boot / an app update alarms are gone: re-arm, send what is overdue */
++    public static final class Boot extends BroadcastReceiver {
++        @Override
++        public void onReceive(Context c, Intent intent) {
++            String a = intent.getAction();
++            if (!Intent.ACTION_BOOT_COMPLETED.equals(a) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
++            long now = System.currentTimeMillis();
++            for (Item i : all(c)) {
++                if (i.at <= now) sendNow(c, i.id);
++                else arm(c, i);
++            }
++        }
++    }
++}
+diff --git a/src/com/android/messaging/ui/ConversationDrawables.java b/src/com/android/messaging/ui/ConversationDrawables.java
+index a9f30c4..a85ac34 100644
+--- a/src/com/android/messaging/ui/ConversationDrawables.java
++++ b/src/com/android/messaging/ui/ConversationDrawables.java
+@@ -129,7 +129,9 @@ public class ConversationDrawables {
+                     int idcolor = Math.abs(identifier.hashCode()) % mColors.length();
+                     color = mColors.getColor(idcolor, mThemeColor);
+                 } else {
+-                    color = mThemeColor;
++                    // lineage-rango: own colour for incoming bubbles (was the theme colour)
++                    color = mContext.getResources().getColor(
++                            R.color.message_bubble_color_incoming, mContext.getTheme());
+                 }
+             }
+         } else {
+diff --git a/src/com/android/messaging/ui/conversation/ComposeMessageView.java b/src/com/android/messaging/ui/conversation/ComposeMessageView.java
+index 9204fa0..1297daa 100644
+--- a/src/com/android/messaging/ui/conversation/ComposeMessageView.java
++++ b/src/com/android/messaging/ui/conversation/ComposeMessageView.java
+@@ -254,13 +254,26 @@ public class ComposeMessageView extends LinearLayout
+         mSendButton = findViewById(R.id.send_message_button);
+         mSendButton.setOnClickListener(clickView ->
+                 sendMessageInternal(true /* checkMessageSize */));
++        // lineage-rango: long press → "Send later…" (+ the original SIM / subject action)
+         mSendButton.setOnLongClickListener(arg0 -> {
+-            boolean shown = mInputManager.toggleSimSelector(true /* animate */,
+-                    getSelfSubscriptionListEntry());
+-            hideAttachmentsWhenShowingSims(shown);
+-            if (mHost.shouldShowSubjectEditor()) {
+-                showSubjectEditor();
+-            }
++            final android.widget.PopupMenu menu = new android.widget.PopupMenu(getContext(), mSendButton);
++            menu.getMenu().add(0, 1, 0, R.string.rango_send_later);
++            menu.getMenu().add(0, 2, 1, mHost.shouldShowSubjectEditor()
++                    ? R.string.rango_sim_and_subject : R.string.rango_choose_sim);
++            menu.setOnMenuItemClickListener(item -> {
++                if (item.getItemId() == 1) {
++                    showSendLaterChoices();
++                } else {
++                    boolean shown = mInputManager.toggleSimSelector(true /* animate */,
++                            getSelfSubscriptionListEntry());
++                    hideAttachmentsWhenShowingSims(shown);
++                    if (mHost.shouldShowSubjectEditor()) {
++                        showSubjectEditor();
++                    }
++                }
++                return true;
++            });
++            menu.show();
+             return true;
+         });
+         mSendButton.setAccessibilityDelegate(new AccessibilityDelegate() {
+@@ -346,6 +359,110 @@ public class ComposeMessageView extends LinearLayout
+         return false;
+     }
+ 
++    // ---- lineage-rango: scheduled send ----
++
++    private void showSendLaterChoices() {
++        final Context c = getContext();
++        final java.util.Calendar now = java.util.Calendar.getInstance();
++        final java.util.List<Long> times = new java.util.ArrayList<>();
++        final java.util.List<String> labels = new java.util.ArrayList<>();
++        final java.util.Calendar t = (java.util.Calendar) now.clone();
++        t.add(java.util.Calendar.HOUR_OF_DAY, 1);
++        times.add(t.getTimeInMillis());
++        labels.add(c.getString(R.string.rango_in_one_hour));
++        final java.util.Calendar evening = at(now, 0, 20);
++        if (evening.after(now)) {
++            times.add(evening.getTimeInMillis());
++            labels.add(c.getString(R.string.rango_tonight, timeOf(evening)));
++        }
++        final java.util.Calendar morning = at(now, 1, 8);
++        times.add(morning.getTimeInMillis());
++        labels.add(c.getString(R.string.rango_tomorrow_morning, timeOf(morning)));
++        labels.add(c.getString(R.string.rango_pick_time));
++        new android.app.AlertDialog.Builder(c)
++                .setTitle(R.string.rango_send_later)
++                .setItems(labels.toArray(new String[0]), (d, which) -> {
++                    if (which < times.size()) scheduleMessage(times.get(which));
++                    else pickDateAndTime();
++                })
++                .show();
++    }
++
++    private static java.util.Calendar at(java.util.Calendar from, int addDays, int hour) {
++        final java.util.Calendar c = (java.util.Calendar) from.clone();
++        c.add(java.util.Calendar.DAY_OF_YEAR, addDays);
++        c.set(java.util.Calendar.HOUR_OF_DAY, hour);
++        c.set(java.util.Calendar.MINUTE, 0);
++        c.set(java.util.Calendar.SECOND, 0);
++        c.set(java.util.Calendar.MILLISECOND, 0);
++        return c;
++    }
++
++    private String timeOf(java.util.Calendar c) {
++        return android.text.format.DateFormat.getTimeFormat(getContext()).format(c.getTime());
++    }
++
++    private void pickDateAndTime() {
++        final Context c = getContext();
++        final java.util.Calendar now = java.util.Calendar.getInstance();
++        final android.app.DatePickerDialog dates = new android.app.DatePickerDialog(c,
++                (v, y, m, d) -> {
++                    final java.util.Calendar when = java.util.Calendar.getInstance();
++                    when.set(y, m, d);
++                    new android.app.TimePickerDialog(c, (tv, h, min) -> {
++                        when.set(java.util.Calendar.HOUR_OF_DAY, h);
++                        when.set(java.util.Calendar.MINUTE, min);
++                        when.set(java.util.Calendar.SECOND, 0);
++                        when.set(java.util.Calendar.MILLISECOND, 0);
++                        if (when.getTimeInMillis() <= System.currentTimeMillis() + 30_000) {
++                            UiUtils.showToastAtBottom(R.string.rango_time_in_past);
++                        } else {
++                            scheduleMessage(when.getTimeInMillis());
++                        }
++                    }, now.get(java.util.Calendar.HOUR_OF_DAY) + 1, 0,
++                            android.text.format.DateFormat.is24HourFormat(c)).show();
++                },
++                now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH),
++                now.get(java.util.Calendar.DAY_OF_MONTH));
++        dates.getDatePicker().setMinDate(now.getTimeInMillis() - 1000);
++        dates.show();
++    }
++
++    private void scheduleMessage(final long at) {
++        final DraftMessageData draft = mBinding.getData();
++        final String text = mComposeEditText.getText().toString();
++        final String subject = mComposeSubjectText.getText().toString();
++        if (draft.hasAttachments()) {
++            UiUtils.showToastAtBottom(R.string.rango_schedule_text_only);
++            return;
++        }
++        if (TextUtils.isEmpty(text.trim())) {
++            UiUtils.showToastAtBottom(R.string.rango_schedule_empty);
++            return;
++        }
++        draft.setMessageText(text);
++        draft.setMessageSubject(subject);
++        final boolean mms = draft.getIsMms();
++        final com.android.messaging.rango.Schedule.Item item =
++                com.android.messaging.rango.Schedule.add(getContext(), at,
++                        draft.getConversationId(), draft.getSelfId(), text, subject, mms);
++        // empty the compose box and the stored draft, as sending would
++        draft.prepareMessageForSending(mBinding);
++        draft.saveToStorage(mBinding);
++        hideSubjectEditor();
++        UiUtils.showToastAtBottom(getContext().getString(R.string.rango_scheduled_for,
++                item.when(getContext())));
++    }
++
++    /** "Edit" in the scheduled bar: the text goes back into the compose box */
++    public void rangoAppendText(final String text) {
++        final android.text.Editable e = mComposeEditText.getText();
++        if (e.length() > 0 && !Character.isWhitespace(e.charAt(e.length() - 1))) e.append(' ');
++        e.append(text);
++        mComposeEditText.requestFocus();
++        mComposeEditText.setSelection(e.length());
++    }
++
+     private void sendMessageInternal(final boolean checkMessageSize) {
+         LogUtil.i(LogUtil.BUGLE_TAG, "UI initiated message sending in conversation " +
+                 mBinding.getData().getConversationId());
+diff --git a/src/com/android/messaging/ui/conversation/ConversationFragment.java b/src/com/android/messaging/ui/conversation/ConversationFragment.java
+index 68fbb21..9a80587 100644
+--- a/src/com/android/messaging/ui/conversation/ConversationFragment.java
++++ b/src/com/android/messaging/ui/conversation/ConversationFragment.java
+@@ -267,6 +267,68 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+             }
+     };
+ 
++    private static final String READ_WITH_CLAUDE = "lineage.rango.read";
++
++    // ---- lineage-rango: scheduled messages bar ----
++    private android.widget.TextView mRangoScheduledBar;
++    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener
++            mRangoScheduleListener = (p, key) -> {
++                if (mRangoScheduledBar != null) mRangoScheduledBar.post(this::refreshScheduledBar);
++            };
++
++    private List<com.android.messaging.rango.Schedule.Item> scheduledHere() {
++        if (getActivity() == null || !mBinding.isBound()) return java.util.Collections.emptyList();
++        return com.android.messaging.rango.Schedule.forConversation(getActivity(),
++                mBinding.getData().getConversationId());
++    }
++
++    private void refreshScheduledBar() {
++        if (mRangoScheduledBar == null) return;
++        final List<com.android.messaging.rango.Schedule.Item> items = scheduledHere();
++        if (items.isEmpty()) {
++            mRangoScheduledBar.setVisibility(View.GONE);
++            return;
++        }
++        final com.android.messaging.rango.Schedule.Item next = items.get(0);
++        mRangoScheduledBar.setText(getResources().getQuantityString(R.plurals.rango_scheduled_bar,
++                items.size(), items.size(), next.when(getActivity()), next.text));
++        mRangoScheduledBar.setVisibility(View.VISIBLE);
++    }
++
++    private void manageScheduled() {
++        final List<com.android.messaging.rango.Schedule.Item> items = scheduledHere();
++        if (items.isEmpty()) return;
++        final String[] rows = new String[items.size()];
++        for (int i = 0; i < rows.length; i++) {
++            final String t = items.get(i).text;
++            rows[i] = items.get(i).when(getActivity()) + " · " + (t.length() > 60 ? t.substring(0, 60) + "…" : t);
++        }
++        new android.app.AlertDialog.Builder(getActivity())
++                .setTitle(R.string.rango_scheduled_title)
++                .setItems(rows, (d, which) -> manageOne(items.get(which)))
++                .show();
++    }
++
++    private void manageOne(final com.android.messaging.rango.Schedule.Item item) {
++        final String[] actions = {getString(R.string.rango_send_now),
++                getString(R.string.rango_edit), getString(R.string.rango_cancel_scheduled)};
++        new android.app.AlertDialog.Builder(getActivity())
++                .setTitle(item.when(getActivity()))
++                .setMessage(item.text)
++                .setItems(actions, (d, which) -> {
++                    if (which == 0) {
++                        com.android.messaging.rango.Schedule.sendNow(getActivity(), item.id);
++                    } else if (which == 1) {
++                        if (com.android.messaging.rango.Schedule.remove(getActivity(), item.id) != null) {
++                            mComposeMessageView.rangoAppendText(item.text);
++                        }
++                    } else {
++                        com.android.messaging.rango.Schedule.remove(getActivity(), item.id);
++                    }
++                })
++                .show();
++    }
++
+     private final ActionMode.Callback mMessageActionModeCallback = new ActionMode.Callback() {
+         @Override
+         public boolean onCreateActionMode(final ActionMode actionMode, final Menu menu) {
+@@ -289,6 +351,14 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+             // instead of the part level
+             menu.findItem(R.id.copy_text).setVisible(data.getCanCopyMessageToClipboard());
+ 
++            // lineage-rango
++            menu.findItem(R.id.rango_read_with_claude).setVisible(
++                    !imagesToRead(data).isEmpty() && readWithClaudeInstalled());
++            final boolean flaggedNow = data.getIsIncoming()
++                    && com.android.messaging.rango.Scam.flagged(getActivity(), data.getMessageId());
++            menu.findItem(R.id.rango_not_a_scam).setVisible(flaggedNow);
++            menu.findItem(R.id.rango_mark_scam).setVisible(data.getIsIncoming() && !flaggedNow
++                    && !TextUtils.isEmpty(data.getText()));
+             return true;
+         }
+ 
+@@ -345,6 +415,20 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+                         mBinding.getData().getSelfParticipantById(data.getSelfParticipantId()));
+                 mHost.dismissActionMode();
+                 return true;
++            } else if (itemId == R.id.rango_read_with_claude) {
++                readWithClaude(imagesToRead(data));
++                mHost.dismissActionMode();
++                return true;
++            } else if (itemId == R.id.rango_not_a_scam || itemId == R.id.rango_mark_scam) {
++                final boolean scam = itemId == R.id.rango_mark_scam;
++                final String conv = mBinding.getData().getConversationId();
++                com.android.messaging.rango.Scam.learn(getActivity(), data.getMessageId(),
++                        data.getSenderNormalizedDestination(), data.getText(), scam,
++                        () -> MessagingContentProvider.notifyMessagesChanged(conv));
++                MessagingContentProvider.notifyMessagesChanged(conv);
++                UiUtils.showToastAtBottom(scam ? R.string.rango_marked_scam : R.string.rango_marked_safe);
++                mHost.dismissActionMode();
++                return true;
+             } else if (itemId == R.id.share_message_menu) {
+                 shareMessage(data);
+                 mHost.dismissActionMode();
+@@ -361,6 +445,57 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+             return false;
+         }
+ 
++        // lineage-rango: pictures of this message for Read with Claude — the long-pressed one,
++        // else all of them (Read with Claude reads up to 6 as pages)
++        private List<MessagePartData> imagesToRead(final ConversationMessageData data) {
++            final List<MessagePartData> out = new java.util.ArrayList<>();
++            if (mSelectedAttachment != null) {
++                if (mSelectedAttachment.isImage()) out.add(mSelectedAttachment);
++                return out;
++            }
++            for (final MessagePartData part : data.getAttachments()) {
++                if (part.isImage() && out.size() < 6) out.add(part);
++            }
++            return out;
++        }
++
++        private boolean readWithClaudeInstalled() {
++            try {
++                getActivity().getPackageManager().getPackageInfo(READ_WITH_CLAUDE, 0);
++                return true;
++            } catch (final android.content.pm.PackageManager.NameNotFoundException e) {
++                return false;
++            }
++        }
++
++        private void readWithClaude(final List<MessagePartData> images) {
++            if (images.isEmpty()) return;
++            final Intent i;
++            if (images.size() == 1) {
++                i = new Intent(Intent.ACTION_SEND)
++                        .putExtra(Intent.EXTRA_STREAM, images.get(0).getContentUri());
++            } else {
++                final java.util.ArrayList<android.net.Uri> uris = new java.util.ArrayList<>();
++                for (final MessagePartData p : images) uris.add(p.getContentUri());
++                i = new Intent(Intent.ACTION_SEND_MULTIPLE)
++                        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
++            }
++            i.setType("image/*").setPackage(READ_WITH_CLAUDE)
++                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
++            // grant through ClipData too (SEND_MULTIPLE grants only what is in the ClipData)
++            final android.content.ClipData clip = android.content.ClipData.newRawUri(null,
++                    images.get(0).getContentUri());
++            for (int k = 1; k < images.size(); k++) {
++                clip.addItem(new android.content.ClipData.Item(images.get(k).getContentUri()));
++            }
++            i.setClipData(clip);
++            try {
++                startActivity(i);
++            } catch (final android.content.ActivityNotFoundException e) {
++                UiUtils.showToastAtBottom(R.string.rango_read_missing);
++            }
++        }
++
+         private void shareMessage(final ConversationMessageData data) {
+             // Figure out what to share.
+             MessagePartData attachmentToShare = mSelectedAttachment;
+@@ -603,6 +738,8 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+                     ConversationFastScroller.POSITION_RIGHT_SIDE);
+ 
+         mComposeMessageView = view.findViewById(R.id.message_compose_view_container);
++        mRangoScheduledBar = view.findViewById(R.id.rango_scheduled_bar);
++        mRangoScheduledBar.setOnClickListener(v -> manageScheduled());
+         // Bind the compose message view to the DraftMessageData
+         mComposeMessageView.bind(DataModel.get().createDraftMessageData(
+                 mBinding.getData().getConversationId()), this);
+@@ -697,6 +834,9 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+     @Override
+     public void onResume() {
+         super.onResume();
++        com.android.messaging.rango.Schedule.prefs(getActivity())
++                .registerOnSharedPreferenceChangeListener(mRangoScheduleListener);
++        refreshScheduledBar();
+ 
+         if (mIncomingDraft == null) {
+             mComposeMessageView.requestDraftMessage(mClearLocalDraft);
+@@ -966,6 +1106,8 @@ public class ConversationFragment extends Fragment implements ConversationDataLi
+     @Override
+     public void onPause() {
+         super.onPause();
++        com.android.messaging.rango.Schedule.prefs(getActivity())
++                .unregisterOnSharedPreferenceChangeListener(mRangoScheduleListener);
+         if (mComposeMessageView != null && !mSuppressWriteDraft) {
+             mComposeMessageView.writeDraftMessage();
+         }
+diff --git a/src/com/android/messaging/ui/conversation/ConversationMessageView.java b/src/com/android/messaging/ui/conversation/ConversationMessageView.java
+index c58dd0e..5dd1b45 100644
+--- a/src/com/android/messaging/ui/conversation/ConversationMessageView.java
++++ b/src/com/android/messaging/ui/conversation/ConversationMessageView.java
+@@ -640,6 +640,23 @@ public class ConversationMessageView extends FrameLayout implements View.OnClick
+     private void updateMessageText() {
+         final String text = mData.getText();
+         if (!TextUtils.isEmpty(text)) {
++            // lineage-rango: a text the TPU scam check flagged gets a warning line and no
++            // clickable links/numbers until the sender is marked "Not a scam" (long press)
++            if (mData.getIsIncoming()
++                    && com.android.messaging.rango.Scam.flagged(getContext(), mData.getMessageId())) {
++                final String warning = getResources().getString(R.string.rango_scam_banner);
++                final android.text.SpannableStringBuilder sb =
++                        new android.text.SpannableStringBuilder(warning).append("\n").append(text);
++                sb.setSpan(new android.text.style.ForegroundColorSpan(
++                        getResources().getColor(R.color.rango_warning, null)), 0, warning.length(),
++                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++                sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0,
++                        warning.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++                mMessageTextView.setText(sb);
++                mMessageTextHasLinks = false;
++                mMessageTextView.setVisibility(View.VISIBLE);
++                return;
++            }
+             mMessageTextView.setText(text);
+             // Linkify phone numbers, web urls, emails, and map addresses to allow users to
+             // click on them and take the default intent.
+-- 
+2.51.2
+

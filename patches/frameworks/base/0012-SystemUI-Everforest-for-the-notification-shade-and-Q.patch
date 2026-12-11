@@ -1,0 +1,69 @@
+From f88338b8005557a3fbd6f3489faf82fbef0653cd Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Mon, 7 Dec 2026 04:21:24 +0000
+Subject: [PATCH] SystemUI: Everforest for the notification shade and Quick
+ Settings (lineage-rango)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Build 31 showed the shade still near-black olive: Android 16 draws
+notification cards with surface_effect_1 (translucent, over blur) and QS
+tiles with shade_* — SystemUI's custom tokens, not the Material roles.
+Mapped (with the Everforest palette): cards #343F44 @ 90 %, dialogs/volume
+#2D353B @ 90 %, pressed layers cream, QS inactive #3D484D / active #A7C080
+with dark text, scrim under_surface #232A2E (was black), no-blur panel
+accent2_800 #343F44, lock-screen clock/weather/widgets/brand in Everforest
+green/cream/yellow.
+---
+ .../systemui/theme/EverforestColors.java      | 24 ++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java b/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java
+index 86d7c89694eb..84feae171f6e 100644
+--- a/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java
++++ b/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java
+@@ -24,10 +24,15 @@ final class EverforestColors {
+         for (String n : names) DARK.put(n, 0xFF000000 | argb);
+     }
+ 
++    /** with its own alpha (translucent shade surfaces drawn over blur) */
++    private static void putA(int argb, String... names) {
++        for (String n : names) DARK.put(n, argb);
++    }
++
+     static {
+         // surfaces: bg_dim #232A2E, bg0 #2D353B, bg1 #343F44, bg2 #3D484D, bg3 #475258
+         put(0x2D353B, "background", "surface", "inverse_on_surface", "on_primary", "on_secondary",
+-                "on_tertiary", "on_error");
++                "on_tertiary", "on_error", "on_shade_active");
+         put(0x232A2E, "surface_dim", "surface_container_lowest");
+         put(0x313B40, "surface_container_low");
+         put(0x343F44, "surface_container");
+@@ -47,6 +52,23 @@ final class EverforestColors {
+         put(0xDBBC7F, "on_tertiary_container");
+         put(0xE67E80, "error", "on_error_container");
+         put(0x514045, "error_container");
++        // SystemUI's own tokens (CustomDynamicColors): notification cards (surface_effect_1 with
++        // notification row transparency), dialogs/volume/power menu (surface_effect_0), pressed
++        // layers, Quick Settings tiles, the scrim behind the shade, lock-screen clock + widgets
++        putA(0xE6343F44, "surface_effect_1");                 // cards, 90 % over the blur
++        putA(0xE62D353B, "surface_effect_0");
++        put(0x2D353B, "surface_effect_0_fallback", "shade_disabled");
++        putA(0x26D3C6AA, "surface_effect_2");                 // pressed/highlight: cream, not lime
++        putA(0x1AD3C6AA, "surface_effect_3");
++        put(0x3D484D, "shade_inactive", "overview_background");
++        put(0xD3C6AA, "on_shade_inactive", "clock_minute", "brand_b");
++        put(0x9DA9A0, "on_shade_inactive_variant");
++        put(0xA7C080, "shade_active", "clock_hour", "weather_temp", "on_theme_app", "theme_app_ring", "brand_a");
++        put(0x425047, "on_shade_active_variant");
++        put(0x232A2E, "under_surface");                       // the shade's scrim (was black)
++        put(0x343F44, "widget_background", "theme_app", "accent2_800");   // accent2_800: no-blur shade panel
++        put(0xDBBC7F, "clock_second", "theme_notif", "brand_d");
++        put(0x83C092, "brand_c");
+         // neutral palettes by shade (tone 100 − shade/10): an Everforest ramp, dark → cream
+         int[] shades = {0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000};
+         int[] n1 = {0xFFFFFF, 0xFBF8F0, 0xF2EDE0, 0xE6DDC6, 0xD3C6AA, 0xB9B4A0, 0x9DA9A0, 0x859289,
+-- 
+2.51.2
+

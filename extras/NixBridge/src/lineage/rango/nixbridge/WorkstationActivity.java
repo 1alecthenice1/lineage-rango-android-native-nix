@@ -308,6 +308,7 @@ public class WorkstationActivity extends Activity {
 
     /** reuse the running agent (saved spec/token), else start a new one */
     private void ensureLink() {
+        replayed = false;
         // a new screen always reconnects: the agent replays the conversation on hello
         if (link != null) { link.screen = null; link.close(); link = null; }
         SharedPreferences p = prefs();
@@ -328,6 +329,22 @@ public class WorkstationActivity extends Activity {
             // the saved agent isn't there any more (idle exit, reboot): start a new one
             if (!l.everConnected && ifGone != null && link == l) main.post(ifGone);
         }, "ws-link").start();
+    }
+
+    /** build 28: the agent died while this screen was connected (crash, killed, phone-update
+     *  replaced it) → bring it back by itself instead of waiting for "Start again". While the
+     *  screen is in the background the next onResume does it. At most once per 2 min, so an
+     *  agent that dies at start shows the banner instead of looping. */
+    private long lastAutoRestart;
+    private void autoRestart() {
+        Link l = link;
+        if (l == null || !l.everConnected) return;          // never connected: ensureLink's job
+        if (!resumed) return;                                 // onResume picks it up
+        long now = System.currentTimeMillis();
+        if (now - lastAutoRestart < 120_000) { Log.w(TAG, "agent gone again within 2 min: not restarting"); return; }
+        lastAutoRestart = now;
+        Log.i(TAG, "agent gone: restarting it");
+        ensureLink();                                         // saved agent first, else a new one
     }
 
     private void startAgent() {
@@ -378,8 +395,9 @@ public class WorkstationActivity extends Activity {
                 terms.setHosts(ev.optJSONArray("hosts"));
                 terms.sync(ev.optJSONArray("terms"));
             }
+            if (kind.equals("replay_done")) { replayed = true; flushExperiment(); }
 
-            if (kind.equals("link") && ev.optBoolean("gone")) setBusy(false);
+            if (kind.equals("link") && ev.optBoolean("gone")) { setBusy(false); autoRestart(); }
             if (kind.equals("transcript")) {
                 Log.i(TAG, "mic: whisper text after " + (System.currentTimeMillis() - whisperSent) + " ms");
                 insertText(ev.optString("text")); mic.setText("Mic"); mic.setEnabled(true); return;
@@ -805,6 +823,8 @@ public class WorkstationActivity extends Activity {
                 && System.currentTimeMillis() - l.lastLine > 60_000) {
             Log.i(TAG, "link silent for " + (System.currentTimeMillis() - l.lastLine) / 1000 + " s: reconnecting");
             ensureLink();
+        } else if (l != null && l.everConnected && l.closed) {
+            autoRestart();                                    // died while in the background (build 28)
         }
         getSystemService(NotificationManager.class).cancel(NOTE_ID);
         Sensor h = sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
@@ -943,11 +963,51 @@ public class WorkstationActivity extends Activity {
         web.loadUrl("file:///android_asset/ws/index.html");
         ensureLink();
         if (getIntent().getBooleanExtra("terminal", false)) main.postDelayed(() -> showTerminal(true), 300);
+        takeExperiment(getIntent());
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         if (i.getBooleanExtra("terminal", false)) showTerminal(true);
+        takeExperiment(i);
+    }
+
+    // ---- Bench's "Try it" (build 28) ---------------------------------------------------
+    /** Bench asks for an experiment folder (README = Claude's plan) on the build host/proto/phone and a
+     *  draft first message. Accepted only from Bench: Android vouches for the sender
+     *  (getLaunchedFromPackage, Bench opts in with setShareIdentityEnabled). The draft is put in
+     *  the chat box, never sent by itself. */
+    private JSONObject pendingExperiment;
+    private String pendingDraft;
+    private boolean replayed;
+
+    private void takeExperiment(Intent i) {
+        if (i == null || !i.hasExtra("bench_experiment")) return;
+        String from = getLaunchedFromPackage();
+        if (!"lineage.rango.bench".equals(from) && !"lineage.rango.bench.dev".equals(from)) {
+            Log.w(TAG, "experiment request from " + from + " ignored (only Bench)");
+            return;
+        }
+        String host = i.getStringExtra("host"), name = i.getStringExtra("name"), readme = i.getStringExtra("readme");
+        if (host == null || name == null || readme == null || !name.matches("[a-z0-9][a-z0-9-]{0,63}")) return;
+        try {
+            pendingExperiment = new JSONObject().put("op", "new_project").put("host", host).put("name", name).put("readme", readme);
+        } catch (JSONException e) { return; }
+        pendingDraft = i.getStringExtra("draft");
+        i.removeExtra("bench_experiment");          // not again after a fold / recreate
+        showTerminal(false);
+        flushExperiment();
+    }
+
+    private void flushExperiment() {
+        Link l = link;
+        if (pendingExperiment == null || !replayed || l == null || l.closed || l.out == null) return;
+        String host = pendingExperiment.optString("host"), name = pendingExperiment.optString("name");
+        prefs().edit().putString("project_host", host).putString("project_path", "experiments/" + name).remove("project").apply();
+        l.send(pendingExperiment.toString());
+        pendingExperiment = null;
+        if (pendingDraft != null && !pendingDraft.isEmpty()) { box.setText(""); insertText(pendingDraft); }
+        pendingDraft = null;
     }
 
     @Override

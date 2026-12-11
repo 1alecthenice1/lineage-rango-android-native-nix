@@ -80,7 +80,9 @@ run_command_audit() {   # who may run commands inside Nix-on-Droid (SSH keys, so
     case "$p" in
       lineage.rango.artfeed) ok "RUN_COMMAND: $p (expected)" ;;
       lineage.rango.nixbridge) ok "RUN_COMMAND: $p (expected: Share/inbox, photo search, overnight job, skylog sampler)" ;;
-      lineage.rango.artfeed.dev) echo "note: RUN_COMMAND granted to the dev copy $p (fine while testing; adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND)" ;;
+      lineage.rango.read) ok "RUN_COMMAND: $p (expected: Read with Claude starts its art-ask server)" ;;
+      lineage.rango.bench) ok "RUN_COMMAND: $p (expected: Bench starts the TPU embedding server and its art-ask server)" ;;
+      lineage.rango.artfeed.dev|lineage.rango.read.dev|lineage.rango.bench.dev) echo "note: RUN_COMMAND granted to the dev copy $p (fine while testing; adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND)" ;;
       *) echo "✗ RUN_COMMAND granted to $p — it can run commands in Nix-on-Droid. Revoke: adb shell pm revoke $p com.termux.nix.permission.RUN_COMMAND"; bad=1 ;;
     esac
   done

@@ -5,7 +5,11 @@ cd "$(dirname "$0")/.." || exit 1
 [ -f .gcp.env ] || fail "no .gcp.env — run steps/gcp-setup.sh first"
 . ./.gcp.env
 NAME=${NAME:-lineage-builder}
-ZONE=${ZONE:-us-central1-a}
+# the zone of the current build VM (vm-create.sh records it: it falls back to other zones when
+# one has no spot capacity, 2026-12-07); ZONE= overrides
+ZONE_FILE=$HOME/.cache/lineage-rango/zone
+ZONE=${ZONE:-$(cat "$ZONE_FILE" 2>/dev/null || echo us-central1-a)}
+ZONES=${ZONES:-us-central1-a us-central1-b us-central1-c us-central1-f}
 # build output hand-off (steps/bucket-setup.sh): the VM uploads, the build host downloads
 BUCKET=${BUCKET:-$PROJECT-builds}
 UPLOADER=lineage-uploader@$PROJECT.iam.gserviceaccount.com

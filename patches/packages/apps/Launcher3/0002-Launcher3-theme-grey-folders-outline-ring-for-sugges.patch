@@ -1,0 +1,76 @@
+From 140e42dcacf6db00cebf49327ffcf2652440d925 Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Mon, 7 Dec 2026 04:16:57 +0000
+Subject: [PATCH] Launcher3: theme-grey folders, outline ring for suggested
+ themed icons (lineage-rango)
+
+- Folder icon / open folder (night): system_neutral1_800 at 92 % and
+  system_neutral2_900 without lStar 12, which forced them near-black; with
+  the ROM's Everforest palette: #3D484D / #343F44, matching the theme
+  instead of reading as holes in the watercolour wallpaper.
+- Hotseat suggestions with themed (pigment-dab) icons: a thin cream outline
+  around the dab instead of the filled accent plate + shadow, which looked
+  like a second disc behind the dab.
+---
+ res/color-night-v31/folder_background_dark.xml       |  5 +++--
+ res/color-night-v31/folder_preview_dark.xml          |  6 ++++--
+ .../android/launcher3/views/PredictedAppIcon.java    | 12 ++++++++++++
+ 3 files changed, 19 insertions(+), 4 deletions(-)
+
+diff --git a/res/color-night-v31/folder_background_dark.xml b/res/color-night-v31/folder_background_dark.xml
+index f41521098b..2f4b514b46 100644
+--- a/res/color-night-v31/folder_background_dark.xml
++++ b/res/color-night-v31/folder_background_dark.xml
+@@ -14,7 +14,8 @@
+      limitations under the License.
+ -->
+ <selector xmlns:android="http://schemas.android.com/apk/res/android" >
++    <!-- lineage-rango: the theme grey as it is (lStar 12 forced it near-black; with the ROM's
++         Everforest palette this is #343F44, the card colour) -->
+     <item
+-        android:color="@android:color/system_neutral2_900"
+-        android:lStar="12" />
++        android:color="@android:color/system_neutral2_900" />
+ </selector>
+diff --git a/res/color-night-v31/folder_preview_dark.xml b/res/color-night-v31/folder_preview_dark.xml
+index 6dd20a1093..588291ad77 100644
+--- a/res/color-night-v31/folder_preview_dark.xml
++++ b/res/color-night-v31/folder_preview_dark.xml
+@@ -14,7 +14,9 @@
+      limitations under the License.
+ -->
+ <selector xmlns:android="http://schemas.android.com/apk/res/android" >
++    <!-- lineage-rango: the theme grey as it is (lStar 12 forced it near-black; with the ROM's
++         Everforest palette this is #3D484D, slightly see-through) -->
+     <item
+-        android:color="@android:color/system_neutral1_900"
+-        android:lStar="12" />
++        android:color="@android:color/system_neutral1_800"
++        android:alpha="0.92" />
+ </selector>
+diff --git a/src/com/android/launcher3/views/PredictedAppIcon.java b/src/com/android/launcher3/views/PredictedAppIcon.java
+index b595e44826..9e21f1f917 100644
+--- a/src/com/android/launcher3/views/PredictedAppIcon.java
++++ b/src/com/android/launcher3/views/PredictedAppIcon.java
+@@ -427,6 +427,18 @@ public class PredictedAppIcon extends DoubleShadowBubbleTextView {
+         } else if (Float.compare(1, mRingScale) != 0) {
+             canvas.scale(mRingScale, mRingScale, getWidth() / 2f, getHeight() / 2f);
+         }
++        // lineage-rango: themed icons are watercolour dabs — mark a suggestion with a thin cream
++        // outline around the dab instead of a filled accent plate + shadow (read as a second disc)
++        if (getIcon() != null && getIcon().isThemed()) {
++            mIconRingPaint.setMaskFilter(null);
++            mIconRingPaint.setStyle(Paint.Style.STROKE);
++            mIconRingPaint.setStrokeWidth(getResources().getDisplayMetrics().density * 1.5f);
++            mIconRingPaint.setColor(0xB3D3C6AA);
++            canvas.drawPath(mRingPath, mIconRingPaint);
++            mIconRingPaint.setStyle(Paint.Style.FILL);
++            canvas.restoreToCount(count);
++            return;
++        }
+         // Draw ring shadow around canvas.
+         canvas.drawPath(mRingPath, mIconRingPaint);
+         mIconRingPaint.setColor(mPlateColor.currentColor);
+-- 
+2.51.2
+

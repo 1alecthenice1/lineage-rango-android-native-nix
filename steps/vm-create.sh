@@ -20,7 +20,13 @@ LOCAL_SSD=${LOCAL_SSD:-4}
 # stop with a data disk) — a forgotten or stuck VM costs at most ~5 h × $1.11.
 # A fresh build is ~2 h; raise it for long sessions (MAX_RUN=8h; units s/m/h/d)
 MAX_RUN=${MAX_RUN:-5h}
-gcloud compute instances describe "$NAME" --zone "$ZONE" >/dev/null 2>&1 && fail "$NAME already exists (steps/vm-delete.sh first)"
+# SPOT (default, ~1/3 the price, Google may reclaim it) or STANDARD (can't be preempted;
+# steps/after-build.sh uses it for its last automatic restart after a preemption)
+PROVISIONING=${PROVISIONING:-SPOT}
+case $PROVISIONING in SPOT|STANDARD) ;; *) fail "PROVISIONING must be SPOT or STANDARD" ;; esac
+for z in $ZONES; do
+  gcloud compute instances describe "$NAME" --zone "$z" >/dev/null 2>&1 && fail "$NAME already exists in $z (steps/vm-delete.sh first)"
+done
 if [ "${IMAGE:-}" = debian ]; then
   img=image-family=debian-12,image-project=debian-cloud
 else
@@ -38,14 +44,30 @@ else
   disk_args=(--create-disk=device-name=src,size="$DATA_GB",type="$DATA_TYPE",auto-delete=yes)
   term=STOP
 fi
-gcloud compute instances create "$NAME" --zone "$ZONE" --machine-type "$MACHINE" \
-  --provisioning-model=SPOT --instance-termination-action="$term" --max-run-duration="$MAX_RUN" \
-  --service-account="$UPLOADER" --scopes=storage-rw \
-  --create-disk=boot=yes,device-name=boot,"$img",size=50,type=pd-balanced,auto-delete=yes \
-  "${disk_args[@]}" \
-  --tags=lineage-builder \
-  --metadata=enable-oslogin=FALSE,ssh-keys="builder:$(cat "$HOME/.ssh/gce-builder.pub")" \
-  || fail "instance create"
+# zone fallback (2026-12-07: three spot reclaims in a row in us-central1-a): try the zones in
+# order — the one a build was just reclaimed in (AVOID_ZONE) last — and move on when a zone has
+# no capacity for this machine right now; any other error stops.
+order=""; for z in $ZONES; do [ "$z" = "${AVOID_ZONE:-}" ] || order+="$z "; done
+[ -n "${AVOID_ZONE:-}" ] && order+="$AVOID_ZONE"
+log=$(mktemp); created=""
+for z in $order; do
+  gcloud compute instances create "$NAME" --zone "$z" --machine-type "$MACHINE" \
+    --provisioning-model="$PROVISIONING" --instance-termination-action="$term" --max-run-duration="$MAX_RUN" \
+    --service-account="$UPLOADER" --scopes=storage-rw \
+    --create-disk=boot=yes,device-name=boot,"$img",size=50,type=pd-balanced,auto-delete=yes \
+    "${disk_args[@]}" \
+    --tags=lineage-builder \
+    --metadata=enable-oslogin=FALSE,ssh-keys="builder:$(cat "$HOME/.ssh/gce-builder.pub")" \
+    > "$log" 2>&1
+  if [ $? = 0 ]; then created=$z; break; fi
+  if grep -qiE 'ZONE_RESOURCE_POOL_EXHAUSTED|does not have enough resources|stockout|resource.*not available' "$log"; then
+    echo "  $z: no capacity for $MACHINE right now — next zone"; continue
+  fi
+  cat "$log"; rm -f "$log"; fail "instance create in $z"
+done
+rm -f "$log"
+[ -n "$created" ] || fail "no zone in ($ZONES) has capacity for $MACHINE right now"
+ZONE=$created; echo "$ZONE" > "$ZONE_FILE"
 rm -f "$HOME/.ssh/known_hosts.gce"
 ip=$(vm_ip)
 ok "ends itself after $MAX_RUN ($term) — uploads to gs://$BUCKET as ${UPLOADER%%@*}"

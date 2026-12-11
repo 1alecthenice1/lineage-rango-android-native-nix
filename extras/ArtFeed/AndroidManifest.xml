@@ -77,6 +77,12 @@
             </intent-filter>
             <meta-data android:name="android.service.wallpaper" android:resource="@xml/sky_wallpaper" />
         </service>
+        <!-- the smoke in a window (build 30): the wallpaper picker's settings entry, all moods -->
+        <activity
+            android:name=".SkyPreviewActivity"
+            android:label="@string/sky_name"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:exported="true" />
         <service
             android:name=".DailyWallpaper"
             android:permission="android.permission.BIND_JOB_SERVICE"

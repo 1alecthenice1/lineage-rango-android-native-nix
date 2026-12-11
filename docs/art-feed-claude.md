@@ -234,6 +234,53 @@ crops come out the same.
 
 Nothing from Google Lens or ML Kit is used.
 
+## Read with Claude: any image, its own app (build 28)
+
+The same pipeline for images that aren't artworks, as a separate app (`extras/ReadClaude`,
+`lineage.rango.read`). Pick an image, take a photo, or share one to it — a sign, menu, label,
+page, handwriting or a screenshot — and a small screen shows the image, the transcription and
+translation as it streams in, a Copy button and follow-up questions.
+
+- art-ask gets `"context": "photo"`: an everyday system prompt (no artwork, no catalogue
+  data), a reading prompt that keeps layout and prices and summarises long documents, and
+  the same TPU text detector with overview + full-resolution details labelled as parts of
+  "the image". Only reading and follow-ups on a reading.
+- Its own art-ask instance (`art-askd start TOKEN 0 read` → socket `@lineage.rango.read`):
+  each app has its own token, and one shared server would be replaced every time the other
+  app asked.
+- Same permissions as the art feed's Claude part: privileged (sepolicy 0003 lets priv apps
+  reach the Nix app's sockets — no new rule) and Nix-on-Droid's RUN_COMMAND pre-granted; no
+  framework permissions. "Take a photo" lets the camera app write one file in the app's
+  cache through a private content provider — no gallery entry, no storage permission.
+- Several pages (pick up to 6, share several, or "Add another page" after a photo) go as one
+  request: each page at Claude's high-resolution limits, transcribed in order + a summary.
+- **Read screen:** a quick-settings tile → Android's screen-capture consent (every time) → one
+  frame → reading. A short foreground service holds the MediaProjection (Android 14+ rule).
+- **Read mode in the camera** (patch to LineageOS's Aperture, `patches/packages/apps/Aperture`):
+  a mode next to Photo / Video / Scan, shown only when Read with Claude is installed. Aperture's
+  CameraX analyzer sends ~6 frames a second to Read with Claude's `CameraBridge` provider
+  (signature permission: only this ROM's Aperture), which asks the TPU detector; boxes are drawn
+  with CameraX's coordinate transform; a tap on a box takes a photo, cuts out the region and
+  opens the reading; the shutter reads the whole view. The photo goes through a file descriptor
+  (larger than a binder call allows).
+- **Live camera** in Read with Claude (⋯ menu, the fallback): about 6 frames a second go to art-ask's `detect` request (TPU text boxes, no
+  Claude); boxes are drawn over the preview; a tap takes a full-resolution photo, cropped to the
+  box, read as a zoomed-in part.
+- Nothing is stored beyond the one cache file per kind (photo, screen, live) unless the optional
+  history is on (off by default; the app's own files, 100 readings max). The image goes to
+  Claude on the user's own login.
+
+### One server for all apps
+
+art-ask runs once (`--shared`) for the art feed, Read with Claude and Bench: each app has its
+own abstract socket and a token in its own private file (`~/.cache/art-ask/tokens/<app>`,
+rewritten at each start, read per connection), and each socket takes only its app's kind of
+request (artwork / photo / article). A server of an outdated version is replaced on the next
+start; dev copies (TCP) keep a process of their own.
+- Check on a computer without the TPU (single-image fallback), Sonnet: a German café sign
+  with a closing notice and a price list was transcribed exactly, layout and prices kept,
+  in 8 s.
+
 ## Limits and next ideas
 
 - **Sonnet:** the crop gains were measured with Opus. How Sonnet, now the default, reads

@@ -5,13 +5,21 @@ FROM docker.io/library/ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Packages from a dated Ubuntu archive snapshot (snapshot.ubuntu.com) → the same
-# versions every time. Only ca-certificates (needed for the HTTPS snapshot
-# service) comes from the live mirror. Bump deliberately.
+# versions every time: base image + one snapshot, nothing from the live mirror (until
+# 2026-12-05 ca-certificates came from the live mirror first, and on the day the live
+# mirror moved past the snapshot apt failed with "held broken packages"). The first
+# fetch (ca-certificates, for HTTPS) runs without TLS peer verification: apt's integrity
+# comes from the signed InRelease files (ubuntu-keyring in the base image), not from TLS.
+# Pinned by steps/apt-snapshot.sh (a date on/after the base image's build, checked by
+# simulating this install); prebuild-check refuses a snapshot older than the base.
 # APT_SNAPSHOT= (empty, `APT_SNAPSHOT= ./steps/build.sh`): live mirror instead — for
 # days when snapshot.ubuntu.com crawls (2026-11-25: ~10 KB/s, build 17's setup stalled).
+# base image created: 2026-11-10
+# snapshot checked: 20261113T000000Z against base 2026-11-10 (steps/apt-snapshot.sh)
 ARG APT_SNAPSHOT=20261113T000000Z
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates \
- && snap=${APT_SNAPSHOT:+--snapshot $APT_SNAPSHOT} \
+RUN snap=${APT_SNAPSHOT:+--snapshot $APT_SNAPSHOT} \
+ && first=${APT_SNAPSHOT:+-o Acquire::https::Verify-Peer=false} \
+ && apt-get update -qq $snap $first && apt-get install -y -qq --no-install-recommends $snap $first ca-certificates \
  && apt-get update $snap \
  && apt-get install $snap -y --no-install-recommends \
       # LineageOS wiki package list (lineage_wiki device_build_before_init.md)

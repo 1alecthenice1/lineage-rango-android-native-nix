@@ -1,0 +1,165 @@
+From 1cc733a2ffec6a749555acc4bc83fbd964d53abb Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Mon, 7 Dec 2026 00:40:07 +0000
+Subject: [PATCH] SystemUI: Everforest dark colours for the ROM's Everforest
+ palette (lineage-rango)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+When the system palette is the ROM's Everforest green (preset A7C080, the
+SettingsProvider default), the dark scheme's surfaces, text, outlines,
+containers, accents and the neutral palettes get Everforest's exact colours
+instead of Material You's computed near-black tones — Settings, Quick
+Settings, the keyboard and every Material You app then match the ROM's own
+apps (bg0 #2D353B, cards #343F44, cream #D3C6AA). Any other palette: stock.
+colorSchemeIsApplied compares against the mapped values (else the overlay
+would be re-applied forever).
+---
+ .../systemui/theme/EverforestColors.java      | 69 +++++++++++++++++++
+ .../theme/ThemeOverlayController.java         | 30 ++++++--
+ 2 files changed, 92 insertions(+), 7 deletions(-)
+ create mode 100644 packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java
+
+diff --git a/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java b/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java
+new file mode 100644
+index 000000000000..86d7c89694eb
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/theme/EverforestColors.java
+@@ -0,0 +1,69 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.systemui.theme;
++
++import java.util.HashMap;
++import java.util.Map;
++
++/**
++ * lineage-rango: Everforest dark for Material You. When the system palette is the ROM's Everforest
++ * green (SettingsProvider default, preset A7C080), the dark scheme's surfaces, text, outlines and
++ * containers — and the neutral palettes older apps read — get Everforest's exact colours instead
++ * of the computed near-black tones, so Settings, Quick Settings, the keyboard and every Material
++ * You app match the ROM's own apps (bg0 #2D353B, cards #343F44, cream text #D3C6AA). Any other
++ * palette: stock Material You. Light scheme untouched.
++ */
++final class EverforestColors {
++    static final int SEED = 0xFFA7C080;
++
++    private static final Map<String, Integer> DARK = new HashMap<>();
++
++    private static void put(int argb, String... names) {
++        for (String n : names) DARK.put(n, 0xFF000000 | argb);
++    }
++
++    static {
++        // surfaces: bg_dim #232A2E, bg0 #2D353B, bg1 #343F44, bg2 #3D484D, bg3 #475258
++        put(0x2D353B, "background", "surface", "inverse_on_surface", "on_primary", "on_secondary",
++                "on_tertiary", "on_error");
++        put(0x232A2E, "surface_dim", "surface_container_lowest");
++        put(0x313B40, "surface_container_low");
++        put(0x343F44, "surface_container");
++        put(0x3D484D, "surface_container_high", "surface_variant");
++        put(0x475258, "surface_container_highest", "surface_bright", "outline_variant");
++        // text and lines: fg #D3C6AA, grey2 #9DA9A0, grey1 #859289
++        put(0xD3C6AA, "on_background", "on_surface", "inverse_surface", "on_secondary_container");
++        put(0x9DA9A0, "on_surface_variant");
++        put(0x859289, "outline");
++        // accents and their containers (Everforest bg_green / bg_blue / bg_yellow / bg_red)
++        put(0xA7C080, "primary", "surface_tint", "on_primary_container", "inverse_primary");
++        put(0x425047, "primary_container");
++        put(0x83C092, "secondary");
++        put(0x3D484D, "secondary_container");   // neutral raised grey, like the ROM apps' chips/keys
++        put(0x7FBBB3, "tertiary");
++        put(0x4D4C43, "tertiary_container");
++        put(0xDBBC7F, "on_tertiary_container");
++        put(0xE67E80, "error", "on_error_container");
++        put(0x514045, "error_container");
++        // neutral palettes by shade (tone 100 − shade/10): an Everforest ramp, dark → cream
++        int[] shades = {0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000};
++        int[] n1 = {0xFFFFFF, 0xFBF8F0, 0xF2EDE0, 0xE6DDC6, 0xD3C6AA, 0xB9B4A0, 0x9DA9A0, 0x859289,
++                0x56635F, 0x475258, 0x3D484D, 0x2D353B, 0x1E2326};
++        int[] n2 = {0xFFFFFF, 0xF8F9F2, 0xEFF1E6, 0xE1E4D4, 0xCFD4BE, 0xB4BBAA, 0x9DA9A0, 0x7A8478,
++                0x5C6A6A, 0x4F585E, 0x475258, 0x343F44, 0x232A2E};
++        for (int i = 0; i < shades.length; i++) {
++            put(n1[i], "neutral1_" + shades[i]);
++            put(n2[i], "neutral2_" + shades[i]);
++        }
++    }
++
++    private EverforestColors() { }
++
++    /** the Everforest colour for a dark-scheme token, or the computed one if it has none */
++    static int dark(String name, int computed) {
++        Integer c = DARK.get(name);
++        return c != null ? c : computed;
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java b/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java
+index ea7a1925d5ef..85359cddc013 100644
+--- a/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java
++++ b/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java
+@@ -708,7 +708,11 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
+         return usercontext.getSystemService(UserManager.class).isPrivateProfile();
+     }
+ 
++    // lineage-rango: with the ROM's Everforest seed, the dark scheme uses Everforest's own colours
++    private boolean mEverforest;
++
+     private void createOverlays(int color) {
++        mEverforest = (color | 0xFF000000) == EverforestColors.SEED;
+         mDarkColorScheme = new ColorScheme(color, true /* isDark */, mThemeStyle, mContrast);
+         mLightColorScheme = new ColorScheme(color, false /* isDark */, mThemeStyle, mContrast);
+         mColorScheme = isNightMode() ? mDarkColorScheme : mLightColorScheme;
+@@ -735,11 +739,22 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
+ 
+             overlay.setResourceValue(prefix + "_light", TYPE_INT_COLOR_ARGB8,
+                     p.second.getArgb(mLightColorScheme.getMaterialScheme()), null);
+-            overlay.setResourceValue(prefix + "_dark", TYPE_INT_COLOR_ARGB8,
+-                    p.second.getArgb(mDarkColorScheme.getMaterialScheme()), null);
++            int dark = p.second.getArgb(mDarkColorScheme.getMaterialScheme());
++            if (mEverforest) dark = EverforestColors.dark(p.first, dark);   // lineage-rango
++            overlay.setResourceValue(prefix + "_dark", TYPE_INT_COLOR_ARGB8, dark, null);
+         });
+     }
+ 
++    /** lineage-rango: what the overlay holds for a dark token (Everforest mapping applied) */
++    private int efDark(String name, int computed) {
++        return mEverforest ? EverforestColors.dark(name, computed) : computed;
++    }
++
++    /** lineage-rango: palette tokens resolve to their _dark variant in night mode */
++    private int efScheme(String name, int computed) {
++        return mColorScheme == mDarkColorScheme ? efDark(name, computed) : computed;
++    }
++
+     /**
+      * Checks if the color scheme in mColorScheme matches the current system palettes.
+      *
+@@ -760,16 +775,17 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
+                     && res.getColor(android.R.color.system_accent3_500, theme)
+                     == mColorScheme.getAccent3().getS500()
+                     && res.getColor(android.R.color.system_neutral1_500, theme)
+-                    == mColorScheme.getNeutral1().getS500()
++                    == efScheme("neutral1_500", mColorScheme.getNeutral1().getS500())
+                     && res.getColor(android.R.color.system_neutral2_500, theme)
+-                    == mColorScheme.getNeutral2().getS500()
++                    == efScheme("neutral2_500", mColorScheme.getNeutral2().getS500())
+                     && res.getColor(android.R.color.system_outline_variant_dark, theme)
+-                    == dynamicColors.outlineVariant().getArgb(mDarkColorScheme.getMaterialScheme())
++                    == efDark("outline_variant",
++                    dynamicColors.outlineVariant().getArgb(mDarkColorScheme.getMaterialScheme()))
+                     && res.getColor(android.R.color.system_outline_variant_light, theme)
+                     == dynamicColors.outlineVariant().getArgb(mLightColorScheme.getMaterialScheme())
+                     && res.getColor(android.R.color.system_primary_container_dark, theme)
+-                    == dynamicColors.primaryContainer().getArgb(
+-                    mDarkColorScheme.getMaterialScheme())
++                    == efDark("primary_container", dynamicColors.primaryContainer().getArgb(
++                    mDarkColorScheme.getMaterialScheme()))
+                     && res.getColor(android.R.color.system_primary_container_light, theme)
+                     == dynamicColors.primaryContainer().getArgb(
+                     mLightColorScheme.getMaterialScheme())
+-- 
+2.51.2
+

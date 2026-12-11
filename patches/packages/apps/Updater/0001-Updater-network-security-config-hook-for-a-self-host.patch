@@ -1,0 +1,52 @@
+From 72cbde68da63aa31265a01439fd7e1de56b17352 Mon Sep 17 00:00:00 2001
+From: lineage-rango <lineage-rango@localhost>
+Date: Sun, 6 Dec 2026 02:29:52 +0000
+Subject: [PATCH] Updater: network security config hook for a self-hosted
+ update server
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+lineage-rango serves its own OTAs from the owner's machine over a private network
+(lineage.updater.uri → https://<address>/...), with a certificate no public CA issued.
+The app gets android:networkSecurityConfig="@xml/rango_network_security"; the file in
+this patch changes nothing (system CAs, HTTPS only, as before). A build that hosts
+its own server replaces it at build time with one that trusts that server's
+certificate for that address only — for this app only, nothing system-wide.
+---
+ app/src/main/AndroidManifest.xml                |  1 +
+ app/src/main/res/xml/rango_network_security.xml | 10 ++++++++++
+ 2 files changed, 11 insertions(+)
+ create mode 100644 app/src/main/res/xml/rango_network_security.xml
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 1cfa4d1..6c82703 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -28,6 +28,7 @@
+         android:requestLegacyExternalStorage="true"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.SpaLib"
++        android:networkSecurityConfig="@xml/rango_network_security"
+         android:usesCleartextTraffic="false">
+ 
+         <activity
+diff --git a/app/src/main/res/xml/rango_network_security.xml b/app/src/main/res/xml/rango_network_security.xml
+new file mode 100644
+index 0000000..1bac350
+--- /dev/null
++++ b/app/src/main/res/xml/rango_network_security.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  lineage-rango: the update server is the owner's own machine on their private network (no
++  public CA). This file is the default (no change: system CAs, HTTPS only); a ROM build that
++  serves updates itself replaces it at build time with one that adds a <domain-config> for its
++  server's address and trusts only that server's certificate (res/raw/), for this app only.
++-->
++<network-security-config>
++    <base-config cleartextTrafficPermitted="false" />
++</network-security-config>
+-- 
+2.51.2
+

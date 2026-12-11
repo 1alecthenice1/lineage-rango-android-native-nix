@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- text lines + magnifier inside the 66 dp safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#D3C6AA" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:pathData="M33,40H67M33,50H57M33,60H49" />
+    <path android:strokeColor="#A7C080" android:strokeWidth="4.25" android:strokeLineCap="round"
+        android:pathData="M72,61A9,9 0 1,1 54,61A9,9 0 1,1 72,61ZM69.4,67.4L76,74" />
+</vector>

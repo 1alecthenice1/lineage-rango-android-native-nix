@@ -22,7 +22,10 @@ Nix-on-Droid's `RUN_COMMAND` with a fresh 32-byte token; the first line on the s
 carry it, so other apps on the phone can't drive the agent. SELinux already allows the bridge
 to connect into `nix_app` (`patches/system/sepolicy` 0003, the rule the Nix bridge itself
 uses) — Workstation adds no new rule and no new permission. The agent keeps the conversation
-and replays it when the screen reconnects, so closing the screen loses nothing.
+and replays it when the screen reconnects, so closing the screen loses nothing. If the agent
+dies while the screen is connected (killed, crashed, replaced by an update), the screen starts
+it again by itself (build 28+; when it's in the background, on the next return), at most once
+per 2 minutes so an agent that fails at start shows "Start again" instead of looping.
 
 The agent is in [android-native-nix](https://github.com/1alecthenice1/android-native-nix)
 `session/workstation/` (a home-manager module: `workstation.enable = true`); the protocol

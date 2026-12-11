@@ -1,0 +1,265 @@
+From c52d4a8e9fc37b3868f2d1df84580cf8dc3ee428 Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Mon, 7 Dec 2026 00:09:34 +0000
+Subject: [PATCH] iconloaderlib: themed icons as watercolour dabs, glyphs for
+ every app
+
+lineage-rango: matches the ROM's watercolour "Sky" wallpaper.
+- PigmentDab: each app's themed icon sits on a small watercolour dab in one
+  of the Everforest accents (picked from the package name, so stable): soft
+  uneven edge, pigment pooled at the rim, uneven wash, paper grain; a few
+  shape variants; glyph in the theme's dark background colour, inset so it
+  stays inside the dab.
+- MonoIconThemeController: the package name rides along (SourceHint, both
+  for new icons and the icon cache); apps without a monochrome layer get
+  one from MonochromeIconFactory unconditionally (upstream: behind the
+  forceMonochromeAppIcons flag and a setting).
+- MonoThemedBitmap / ThemedIconInfo / ThemedIconDelegate: pigment colour +
+  dab drawing instead of the shadowed flat shape.
+---
+ .../icons/mono/MonoIconThemeController.kt     |  11 +-
+ .../launcher3/icons/mono/MonoThemedBitmap.kt  |   6 +-
+ .../launcher3/icons/mono/PigmentDab.kt        | 111 ++++++++++++++++++
+ .../icons/mono/ThemedIconDelegate.kt          |  20 +++-
+ 4 files changed, 144 insertions(+), 4 deletions(-)
+ create mode 100644 iconloaderlib/src/com/android/launcher3/icons/mono/PigmentDab.kt
+
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/mono/MonoIconThemeController.kt b/iconloaderlib/src/com/android/launcher3/icons/mono/MonoIconThemeController.kt
+index a0ef969..f702bff 100644
+--- a/iconloaderlib/src/com/android/launcher3/icons/mono/MonoIconThemeController.kt
++++ b/iconloaderlib/src/com/android/launcher3/icons/mono/MonoIconThemeController.kt
+@@ -79,21 +79,26 @@ class MonoIconThemeController(
+             }
+         }
+ 
++        val pigmentKey = sourceHint?.key?.componentName?.packageName   // lineage-rango: dab colour
+         val mono = icon.monochrome
+         if (mono != null) {
+             return MonoThemedBitmap(
+                 InsetDrawable(mono, -getExtraInsetFraction()).toAlphaBitmap(factory.iconBitmapSize),
+                 colorProvider,
++                pigmentKey = pigmentKey,
+             )
+         }
+ 
+-        if (Flags.forceMonochromeAppIcons() && shouldForceThemeIcon) {
++        // lineage-rango: every app gets a glyph — generated from its normal icon when it ships no
++        // monochrome layer (upstream: only behind the forceMonochromeAppIcons flag + a setting)
++        if (true || (Flags.forceMonochromeAppIcons() && shouldForceThemeIcon)) {
+             val monoFactory = MonochromeIconFactory(info.icon.width)
+             val wrappedIcon = monoFactory.wrap(icon)
+             return MonoThemedBitmap(
+                 wrappedIcon.toAlphaBitmap(factory.iconBitmapSize),
+                 colorProvider,
+                 monoFactory.luminanceDiff,
++                pigmentKey = pigmentKey,
+             )
+         }
+ 
+@@ -116,18 +121,20 @@ class MonoIconThemeController(
+         val icon = info.icon
+         val expectedSize = icon.height * icon.width
+ 
++        val pigmentKey = sourceHint.key.componentName?.packageName     // lineage-rango: dab colour
+         return when (bytes.size) {
+             expectedSize -> {
+                 MonoThemedBitmap(
+                     ByteBuffer.wrap(bytes).readMonoBitmap(icon.width, icon.height),
+                     colorProvider,
++                    pigmentKey = pigmentKey,
+                 )
+             }
+             (expectedSize + MonoThemedBitmap.DOUBLE_BYTE_SIZE) -> {
+                 val buffer = ByteBuffer.wrap(bytes)
+                 val monoBitmap = buffer.readMonoBitmap(icon.width, icon.height)
+                 val luminanceDelta = buffer.asDoubleBuffer().get()
+-                MonoThemedBitmap(monoBitmap, colorProvider, luminanceDelta)
++                MonoThemedBitmap(monoBitmap, colorProvider, luminanceDelta, pigmentKey = pigmentKey)
+             }
+             else -> ThemedBitmap.NOT_SUPPORTED
+         }
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/mono/MonoThemedBitmap.kt b/iconloaderlib/src/com/android/launcher3/icons/mono/MonoThemedBitmap.kt
+index b011b23..6ada832 100644
+--- a/iconloaderlib/src/com/android/launcher3/icons/mono/MonoThemedBitmap.kt
++++ b/iconloaderlib/src/com/android/launcher3/icons/mono/MonoThemedBitmap.kt
+@@ -34,10 +34,14 @@ class MonoThemedBitmap(
+     val mono: Bitmap,
+     private val colorProvider: (Context) -> ColorList = ThemedIconDelegate.Companion::getColors,
+     @get:VisibleForTesting val luminanceDelta: Double? = null,
++    /** lineage-rango: the app's package — its icon is drawn on a watercolour dab (PigmentDab) */
++    val pigmentKey: String? = null,
+ ) : ThemedBitmap {
+ 
+     override fun newDelegateFactory(info: BitmapInfo, context: Context): DelegateFactory =
+-        getUpdatedColors(context).let {
++        if (pigmentKey != null)
++            ThemedIconInfo(mono, PigmentDab.colorFor(pigmentKey), PigmentDab.GLYPH, pigment = true)
++        else getUpdatedColors(context).let {
+             ThemedIconInfo(mono, it.iconBackgroundColor, it.iconForegroundColor)
+         }
+ 
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/mono/PigmentDab.kt b/iconloaderlib/src/com/android/launcher3/icons/mono/PigmentDab.kt
+new file mode 100644
+index 0000000..0690bab
+--- /dev/null
++++ b/iconloaderlib/src/com/android/launcher3/icons/mono/PigmentDab.kt
+@@ -0,0 +1,111 @@
++/*
++ * SPDX-FileCopyrightText: lineage-rango
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.launcher3.icons.mono
++
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.PorterDuff
++import android.graphics.PorterDuffColorFilter
++import android.graphics.Rect
++import kotlin.math.abs
++import kotlin.math.floor
++import kotlin.math.hypot
++import kotlin.math.max
++import kotlin.math.min
++
++/**
++ * lineage-rango: themed icons as watercolour dabs, matching the ROM's "Sky" wallpaper. Each app
++ * gets one of the Everforest accents (from its package name, so it never changes) as a small wash
++ * with a soft uneven edge, pigment pooled at the rim and an uneven middle; the glyph is drawn in
++ * the theme's dark background colour. Dab shapes come in a few variants so neighbours differ.
++ */
++object PigmentDab {
++    /** Everforest dark accents, toned down a little so the dabs sit in the wash like paint */
++    private val ACCENTS = intArrayOf(
++        0xFFA7C080.toInt(), 0xFF83C092.toInt(), 0xFF7FBBB3.toInt(), 0xFFDBBC7F.toInt(),
++        0xFFE69875.toInt(), 0xFFD699B6.toInt(), 0xFFE67E80.toInt(),
++    )
++    const val GLYPH = 0xEB232A2E.toInt()     // bg_dim, 92 %
++    const val GLYPH_INSET = 0.12f            // the glyph sits inside the dab, not over its edge
++    private const val VARIANTS = 5
++    private val cache = HashMap<Long, Bitmap>()
++
++    /** the app's accent (stable: package name hash), slightly muted */
++    @JvmStatic
++    fun colorFor(key: String): Int {
++        val c = ACCENTS[Math.floorMod(key.hashCode(), ACCENTS.size)]
++        val k = 0.86f
++        return Color.rgb((Color.red(c) * k).toInt(), (Color.green(c) * k).toInt(), (Color.blue(c) * k).toInt())
++    }
++
++    /** the dab shape variant for a colour (neighbours with different colours differ in shape too) */
++    @JvmStatic
++    fun variantFor(color: Int): Int = Math.floorMod(color * 31 + 7, VARIANTS)
++
++    /** draw the tinted dab into [bounds] */
++    @JvmStatic
++    fun draw(canvas: Canvas, bounds: Rect, color: Int, variant: Int, paint: Paint) {
++        val size = max(16, min(bounds.width(), bounds.height()))
++        val mask = mask(size, variant)
++        val p = Paint(paint)
++        p.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
++        canvas.drawBitmap(mask, null, bounds, p)
++    }
++
++    /** alpha = pigment density: feathered uneven edge, pooled rim, uneven wash, paper grain */
++    @Synchronized
++    @JvmStatic
++    fun mask(size: Int, variant: Int): Bitmap {
++        val key = size.toLong() * 16 + variant
++        cache[key]?.let { return it }
++        val px = IntArray(size * size)
++        val r0 = size * 0.46f
++        val c = size / 2f
++        val seed = 1013 + variant * 7919
++        for (y in 0 until size) for (x in 0 until size) {
++            val dx = x - c; val dy = y - c
++            val d = hypot(dx, dy)
++            val u = x / size.toFloat(); val v = y / size.toFloat()
++            // the edge wanders: low-frequency noise around the circle, finer bleed on top
++            val edge = r0 * (1f + 0.07f * fbm(u * 3f, v * 3f, seed, 3) + 0.025f * fbm(u * 11f, v * 11f, seed + 1, 2))
++            val inside = clamp01((edge - d) / (size * 0.025f) + 0.5f)
++            if (inside <= 0f) { px[y * size + x] = 0; continue }
++            val rim = clamp01(1f - abs(d - edge + size * 0.035f) / (size * 0.035f))     // pooled where it dried
++            val wash = 0.70f + 0.16f * fbm(u * 2.2f, v * 2.2f, seed + 2, 2)               // uneven middle
++            val grain = 0.94f + 0.06f * hash(x, y, seed)                                 // paper tooth
++            val a = clamp01((wash + 0.22f * rim) * grain) * inside
++            px[y * size + x] = (min(255, (a * 255).toInt()) shl 24) or 0xFFFFFF
++        }
++        val b = Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
++        if (cache.size > 40) cache.clear()
++        cache[key] = b
++        return b
++    }
++
++    private fun clamp01(f: Float) = if (f < 0f) 0f else if (f > 1f) 1f else f
++
++    private fun hash(x: Int, y: Int, s: Int): Float {
++        var h = x * 374761393 + y * 668265263 + s * 1103515245
++        h = (h xor (h ushr 13)) * 1274126177
++        return ((h xor (h ushr 16)) and 0xFFFF) / 65535f
++    }
++
++    private fun noise(x: Float, y: Float, s: Int): Float {
++        val xi = floor(x).toInt(); val yi = floor(y).toInt()
++        val xf = x - xi; val yf = y - yi
++        val uu = xf * xf * (3 - 2 * xf); val vv = yf * yf * (3 - 2 * yf)
++        val a = hash(xi, yi, s); val b = hash(xi + 1, yi, s)
++        val cc = hash(xi, yi + 1, s); val d = hash(xi + 1, yi + 1, s)
++        return (a + (b - a) * uu + (cc - a) * vv + (a - b - cc + d) * uu * vv) * 2f - 1f
++    }
++
++    private fun fbm(x: Float, y: Float, s: Int, oct: Int): Float {
++        var sum = 0f; var amp = 0.5f; var f = 1f
++        for (i in 0 until oct) { sum += amp * noise(x * f, y * f, s + i * 31); amp *= 0.5f; f *= 2f }
++        return sum
++    }
++}
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDelegate.kt b/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDelegate.kt
+index 5d10f63..f5572cf 100644
+--- a/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDelegate.kt
++++ b/iconloaderlib/src/com/android/launcher3/icons/mono/ThemedIconDelegate.kt
+@@ -52,6 +52,12 @@ class ThemedIconDelegate(
+         paint.color = constantState.colorBg
+     }
+ 
++    private val pigment = constantState.pigment
++    private val glyphBounds = Rect(shapeBounds).apply {
++        val i = (width() * PigmentDab.GLYPH_INSET).toInt(); inset(i, i)
++    }
++    private val pigmentColor = constantState.colorBg
++
+     override fun drawContent(
+         info: BitmapInfo,
+         iconShape: IconShape,
+@@ -59,6 +65,13 @@ class ThemedIconDelegate(
+         bounds: Rect,
+         paint: Paint,
+     ) {
++        if (pigment) {      // lineage-rango: a watercolour dab instead of the shadowed flat shape
++            canvas.resizeToContentSize(bounds, iconShape.pathSize.toFloat()) {
++                PigmentDab.draw(this, shapeBounds, pigmentColor, PigmentDab.variantFor(pigmentColor), paint)
++                drawBitmap(monoIcon, null, glyphBounds, monoPaint)       // inset: stays inside the dab
++            }
++            return
++        }
+         canvas.drawBitmap(iconShape.shadowLayer, null, bounds, paint)
+ 
+         canvas.resizeToContentSize(bounds, iconShape.pathSize.toFloat()) {
+@@ -99,7 +112,12 @@ class ThemedIconDelegate(
+     }
+ }
+ 
+-class ThemedIconInfo(val mono: Bitmap, val colorBg: Int, val colorFg: Int) : DelegateFactory {
++class ThemedIconInfo(
++    val mono: Bitmap,
++    val colorBg: Int,
++    val colorFg: Int,
++    val pigment: Boolean = false,      // lineage-rango: colorBg = the dab's accent (PigmentDab)
++) : DelegateFactory {
+ 
+     override fun newDelegate(
+         bitmapInfo: BitmapInfo,
+-- 
+2.51.2
+

@@ -99,6 +99,7 @@ final class ClaudeAsk {
         for (int attempt = 0; attempt < 2; attempt++) {
             Conn c = attempt == 0 ? connect(app) : startAndConnect(app);
             if (c == null) continue;
+            boolean any = false;
             try {
                 JSONObject head = new JSONObject().put("token", token(app)).put("mode", mode)
                         .put("meta", meta).put("crop", crop).put("image_bytes", jpeg.length);
@@ -109,7 +110,7 @@ final class ClaudeAsk {
                 c.out.flush();
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.in, StandardCharsets.UTF_8));
                 String line;
-                boolean any = false;
+                any = false;
                 while ((line = r.readLine()) != null) {
                     any = true;
                     JSONObject m = new JSONObject(line);
@@ -129,6 +130,13 @@ final class ClaudeAsk {
                 if (!any) continue;
                 MAIN.post(() -> l.error("the connection ended early"));
                 return;
+            } catch (IOException e) {
+                // the server hung up before answering — wrong token or an outdated server closes
+                // at once, and with an image still being written that surfaces as "Broken pipe"
+                // (build 28's art feed after Read with Claude had started the shared server):
+                // same case as a silent close → start ours and retry once
+                if (attempt == 0 && !any) continue;
+                throw e;
             } finally {
                 c.close();
             }

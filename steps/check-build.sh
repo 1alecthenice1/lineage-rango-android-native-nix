@@ -14,7 +14,7 @@ tf=$(ls "$d"/*-target_files*.zip 2>/dev/null | grep -v signed | head -1) || true
 [ -n "$tf" ] || fail "no unsigned *-target_files.zip in $d"
 pkg() { nix build --no-link --print-out-paths --inputs-from "$(dirname "$0")/.." "nixpkgs#$1"; }
 "$(pkg python3)/bin/python3" -I - "$tf" extras/sepolicy/certs/nix-on-droid-fdroid.x509.pem <<'EOF'
-import base64, hashlib, re, sys, zipfile, io
+import base64, hashlib, re, struct, sys, zipfile, io
 tf, pem = sys.argv[1], sys.argv[2]
 z = zipfile.ZipFile(tf)
 names = set(z.namelist())
@@ -93,6 +93,26 @@ if "SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk" in names:
         r(True, "ArtFeed (build 19+): Sky live wallpaper compiled in")
     else:
         print("note  ArtFeed: no Sky live wallpaper in this build (build 19+)")
+    # build 30: watercolour Mist on the GPU, its colours reported to Material You, preview screen
+    if dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/SmokeGl;"):
+        r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/SkyPreviewActivity;")
+          and dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "onComputeColors"),
+          "ArtFeed (build 30+): watercolour Sky wallpaper (GPU), system colours, preview screen")
+        # the default wallpaper lands in LineageOS's overlay → the auto-generated framework-res RRO
+        # (framework-res.apk itself keeps AOSP's images): every slot must be our file
+        import hashlib, os
+        want = hashlib.sha256(open("extras/wallpaper/default_wallpaper.png", "rb").read()).hexdigest() if os.path.exists("extras/wallpaper/default_wallpaper.png") else ""
+        # every framework-res RRO (build 31 also has a "characteristics" one without wallpapers)
+        got = set()
+        for rro in (n for n in names if "/overlay/framework-res__" in n and n.endswith(".apk")):
+            with zipfile.ZipFile(io.BytesIO(z.read(rro))) as a:
+                for n in a.namelist():
+                    if "default_wallpaper" in n and n.endswith(".png") and "television" not in n:
+                        got.add(hashlib.sha256(a.read(n)).hexdigest())
+        r(bool(want) and got == {want},
+          "framework-res overlay (build 30+): the watercolour default wallpaper in every slot (" + str(len(got)) + " distinct image(s))")
+    else:
+        print("note  ArtFeed: flow-line Sky wallpaper in this build (watercolour from build 30)")
     if dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "Llineage/rango/artfeed/ClaudeAsk;"):
         r(dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "lineage.rango.art-ask")
           and dex_has("SYSTEM_EXT/priv-app/ArtFeed/ArtFeed.apk", "art-askd"),
@@ -188,10 +208,130 @@ if nb in names and dex_has(nb, "Llineage/rango/nixbridge/WorkstationActivity;"):
             r(True, "NixBridge (build 28+): dropped remote tabs reconnect by themselves (every 15 s, ~10 min, no focus change)")
         else:
             print("note  NixBridge: no automatic reconnect in this build (build 28+)")
+        if dex_has(nb, "agent gone: restarting it"):
+            r(True, "NixBridge (build 28+): Workstation restarts a dead agent by itself (at most once per 2 min)")
+        else:
+            print("note  NixBridge: dead agent needs 'Start again' in this build (build 28+)")
+        rc = "SYSTEM_EXT/priv-app/ReadClaude/ReadClaude.apk"
+        if rc in names:
+            r(dex_has(rc, "lineage.rango.read") and dex_has(rc, "photo") and dex_has(rc, "art-askd"),
+              "ReadClaude (build 28+): Read with Claude app — share/pick/photo → art-ask context photo on its own socket")
+            r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.read.xml" in names,
+              "ReadClaude (build 28+): RUN_COMMAND pre-granted (default-permissions)")
+            r(dex_has(rc, "lineage/rango/read/CameraBridge"),
+              "ReadClaude (build 28+): CameraBridge for the camera's Read mode (signature permission)")
+            ap = next((n for n in names if n.endswith("/Aperture/Aperture.apk")), None)
+            r(ap is not None and dex_has(ap, "lineage.rango.read.detect"),
+              "Aperture (build 28+): Read mode (text boxes from Read with Claude, tap to read; patch)")
+        else:
+            print("note  no Read with Claude app in this build (build 28+)")
+        bn = "SYSTEM_EXT/priv-app/Bench/Bench.apk"
+        if bn in names:
+            r(dex_has(bn, "lineage.rango.bench") and dex_has(bn, "article") and dex_has(bn, "tpu-embedd")
+              and dex_has(bn, "hn.algolia.com") and dex_has(bn, "export.arxiv.org"),
+              "Bench (build 28+): engineering reading app — sources, TPU ranking, Claude on a tap (art-ask context article)")
+            r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.bench.xml" in names,
+              "Bench (build 28+): RUN_COMMAND pre-granted (default-permissions)")
+        else:
+            print("note  no Bench app in this build (build 28+)")
     else:
         print("note  NixBridge: no Workstation terminal in this build (build 25+)")
 else:
     print("note  NixBridge: no Workstation in this build (build 24+)")
+# build 29: Messaging (patch packages/apps/Messaging): one-time codes, scheduled send, TPU scam
+# check, Read with Claude, Everforest; privileged so it may reach the TPU embedding server
+msg = "PRODUCT/priv-app/messaging/messaging.apk"
+if msg in names and dex_has(msg, "Lcom/android/messaging/rango/Scam;"):
+    r(dex_has(msg, "Lcom/android/messaging/rango/Otp;") and dex_has(msg, "Lcom/android/messaging/rango/CopyCode;")
+      and dex_has(msg, "Lcom/android/messaging/rango/Schedule$Alarm;") and dex_has(msg, "insertNewMessageKeepingDraft")
+      and dex_has(msg, "rango_scam_examples.bin"),
+      "Messaging (build 29+): Copy code, Send later (keeps the newer draft), scam check compiled in (patch)")
+    with zipfile.ZipFile(io.BytesIO(z.read(msg))) as a:
+        model = [a.read(n) for n in a.namelist() if n.startswith("res/") and a.getinfo(n).file_size == 3080]
+    r(any(len(m) == 3080 and struct.unpack_from("<i", m)[0] == 768 for m in model),
+      "Messaging (build 29+): scam model in the APK (768-dim logistic regression, res/raw/rango_scam_model)")
+    r(dex_has(msg, "lineage.rango.read"),
+      "Messaging (build 29+): Read with Claude on a long-pressed picture")
+    r(not any(n.startswith("PRODUCT/app/messaging/") for n in names),
+      "Messaging (build 29+): installed as a privileged app only (priv_app → TPU embedding server)")
+    r(nb in names and dex_has(nb, "Llineage/rango/nixbridge/TpuEmbedStart;"),
+      "NixBridge (build 29+): starts the TPU embedding server for Messaging (signature permission, no RUN_COMMAND in Messaging)")
+else:
+    print("note  stock Messaging in this build (build 29+)")
+# build 29: did every patch of this repo land? (build.log lists each one as remote-build applies it;
+# a failing `git am` stops the build, so this catches a stale/partial patch set) + a libc marker
+import os
+blog = os.path.join(os.path.dirname(sys.argv[1]), "build.log")
+if os.path.exists(blog):
+    applied = set(re.findall(r"^  (\S+): (\d{4}-\S+\.patch)$", open(blog, errors="replace").read(), re.M))
+    repo = set()
+    for root, _, files in os.walk("patches"):
+        for f in files:
+            if f.endswith(".patch"):
+                repo.add((os.path.relpath(root, "patches"), f))
+    missing = sorted(repo - applied)
+    r(not missing, f"patches: all {len(repo)} of this repo applied in the build (build.log)"
+      + ("" if not missing else " — missing: " + ", ".join(f"{d}/{f}" for d, f in missing[:6])))
+    if any(f.startswith("0004-axp-") for d, f in applied if d == "bionic"):
+        libc = z.read("SYSTEM/lib64/bootstrap/libc.so") if "SYSTEM/lib64/bootstrap/libc.so" in names else b""
+        r(b"atfork handlers" in libc, "bionic (build 29+): hardened pthread_atfork (AXP 0018/0019) in libc")
+else:
+    print("note  no build.log next to the target-files — patch list not checked")
+# build 29: updates over the air from the build host (Updater trusts the build host's certificate for its address)
+up = next((n for n in names if n.endswith("/Updater/Updater.apk")), None)
+if "lineage.updater.uri=https://updates.invalid" in props:
+    print("note  Updater still points at updates.invalid in this build (build 29+)")
+else:
+    m = re.search(r"lineage\.updater\.uri=(\S+)", props)
+    r(m is not None and m.group(1).startswith("https://") and ":8443/" in m.group(1),
+      "Updater (build 29+): lineage.updater.uri → the build host's update server (" + (m.group(1) if m else "missing") + ")")
+    if up:
+        with zipfile.ZipFile(io.BytesIO(z.read(up))) as a:
+            upres = a.namelist()
+            pem = open("extras/updater/rango_updates.pem", "rb").read() if __import__("os").path.exists("extras/updater/rango_updates.pem") else b""
+            has_cert = any(a.read(n).strip() == pem.strip() for n in upres if n.startswith("res/") and a.getinfo(n).file_size == len(pem))
+        r(any("rango_network_security" in n for n in upres) and has_cert,
+          "Updater (build 29+): network security config + the build host's update certificate in the APK")
+# build 31: Everforest dark colours for Material You (frameworks/base 0011) + Settings icon accents
+sysui = next((n for n in names if n.endswith("/SystemUI.apk")), None)
+if sysui and dex_has(sysui, "Lcom/android/systemui/theme/EverforestColors;"):
+    r(True, "SystemUI (build 31+): Everforest dark colours for the Everforest palette (patch)")
+    st = next((n for n in names if n.endswith("/Settings.apk") and "/priv-app/Settings/" in n), None)
+    if st:
+        with zipfile.ZipFile(io.BytesIO(z.read(st))) as a:
+            arsc = a.read("resources.arsc")
+        # 0xFF83C092 / 0xFFD699B6 (little-endian ARGB) among the homepage colours
+        r(bytes.fromhex("92c083ff") in arsc and bytes.fromhex("b699d6ff") in arsc,
+          "Settings (build 31+): homepage icons in Everforest accents (patch)")
+else:
+    print("note  SystemUI: stock Material You colours in this build (Everforest dark from build 31)")
+# build 31: launcher icons as watercolour dabs, glyphs for every app (patch frameworks/libs/systemui)
+lq = next((n for n in names if n.endswith("/Launcher3QuickStep.apk")), None)
+if lq and dex_has(lq, "PigmentDab"):
+    r(dex_has(lq, "pigmentKey"), "Launcher3 (build 31+): pigment-dab themed icons compiled in (patch)")
+else:
+    print("note  Launcher3: stock themed icons in this build (pigment dabs from build 31)")
+# build 30: our update screen (patch packages/apps/Updater 0002, rango/): Everforest, current build,
+# "What's new" from the update server; settings page in the same look. R8 optimizes the app, so
+# check what survives it: the property read in the code, our strings in the resources.
+if up and dex_has(up, "ro.rango.build"):
+    with zipfile.ZipFile(io.BytesIO(z.read(up))) as a:
+        arsc = a.read("resources.arsc")
+    r(b"What's new" in arsc and b"Install from a file" in arsc and b"Update settings" in arsc,
+      "Updater (build 30+): our update screen + settings page compiled in (patch)")
+    m = re.search(r"ro\.rango\.build=(\d+)", props)
+    r(m is not None, "Updater (build 30+): ro.rango.build in the build props (" + (m.group(1) if m else "missing") + ")")
+else:
+    print("note  Updater: stock LineageOS screen in this build (our screen from build 30)")
+# build 29: own icons for Nix bridge + Photo search; versionCode = build number (icon cache)
+if nb in names:
+    with zipfile.ZipFile(io.BytesIO(z.read(nb))) as a:
+        nbres = a.namelist()
+    if any("ic_nixbridge" in n for n in nbres):
+        r(any("ic_photosearch" in n for n in nbres) and dex_has(nb, "ic_tile_skylog"),
+          "NixBridge (build 29+): own app + Photo search icons, sky icon on the logger notification")
+    else:
+        print("note  NixBridge: stock app icon in this build (build 29+)")
 # build 20: Tailnet tile + auto-start (system user) and the tun2socks MTU fix
 ts = "SYSTEM_EXT/priv-app/TailnetSwitch/TailnetSwitch.apk"
 if ts in names:
@@ -228,6 +368,10 @@ if routes in names and "goto $LOCAL" in read(routes):
         r(True, "tailnet (build 27+): tailnet-ip output to /dev/null (no TIOCGWINSZ denial in tailnet_tun)")
     else:
         print("note  tailnet-ip still writes to init's pipe (harmless denial; build 27+)")
+    if "</dev/null >/dev/null 2>&1" in rt.split("lan() {", 1)[-1].split("\n}", 1)[0]:
+        r(True, "tailnet (build 28+): tailnet-ip stdin from /dev/null too (build 27's denial was on stdin)")
+    else:
+        print("note  tailnet-ip stdin is still init's pipe (harmless denial; build 28+)")
 else:
     print("note  no tailnet LAN exemption in this build (build 26+)")
 # build 22: quiet log — the tailscale CLI's harmless lookups, Python's isatty (TCGETS2)

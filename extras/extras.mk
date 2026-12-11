@@ -51,6 +51,14 @@ PRODUCT_PACKAGES += ArtFeed
 # in Nix-on-Droid (extras/NixBridge, client `droid`; sepolicy patch 0004)
 PRODUCT_PACKAGES += NixBridge
 
+# Read with Claude (build 28): share/pick/photograph any image → its writing transcribed and
+# translated (extras/ReadClaude; art-ask in Nix-on-Droid, TPU text detector + Claude)
+PRODUCT_PACKAGES += ReadClaude
+
+# Bench (build 28): engineering reading — embedded, IoT, industrial, RF/signals, infrastructure,
+# silicon — ranked on the phone's TPU, Claude on a tap (extras/Bench; art-ask context "article")
+PRODUCT_PACKAGES += Bench
+
 # Tailnet for every app (docs/tailnet.md, option C):
 # official tailscaled (userspace) + tun2socks; OFF unless switched on (`adb shell setprop sys.rango.tailnet 1`)
 # (test build). Binaries fetched + sha256-checked by steps/tailnet-fetch.sh.
@@ -63,4 +71,6 @@ PRODUCT_PACKAGES += TailnetSwitch
 # Updates come from steps/update.sh (Updater local update or recovery
 # sideload). .invalid never resolves; point it at your own update server if you
 # run one.
-PRODUCT_SYSTEM_EXT_PROPERTIES += lineage.updater.uri=https://updates.invalid/{device}.json
+# build 29: updates over the air from the build host (tailnet only, own certificate trusted by the Updater
+# alone — patches/packages/apps/Updater + extras/updater; steps/publish-update.sh writes the list)
+PRODUCT_SYSTEM_EXT_PROPERTIES += lineage.updater.uri=https://100.64.0.1:8443/{device}.json

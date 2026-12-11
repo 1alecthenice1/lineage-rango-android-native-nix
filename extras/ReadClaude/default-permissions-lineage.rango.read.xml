@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Read with Claude may ask Nix-on-Droid (com.termux.nix) to start its Claude server
+     (art-askd start TOKEN 0 read). Granted by DefaultPermissionGrantPolicy when the permission
+     exists (Nix-on-Droid installed): at first boot and after each OTA. If Nix-on-Droid is
+     installed later: adb shell pm grant lineage.rango.read com.termux.nix.permission.RUN_COMMAND -->
+<exceptions>
+    <exception package="lineage.rango.read">
+        <permission name="com.termux.nix.permission.RUN_COMMAND" fixed="false" />
+    </exception>
+</exceptions>

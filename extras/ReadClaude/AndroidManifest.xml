@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Read with Claude (build 28): any image → its writing, transcribed and translated. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lineage.rango.read"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <!-- start its Claude server in Nix-on-Droid (a runtime permission of Nix-on-Droid,
+         pre-granted by default-permissions-lineage.rango.read.xml) -->
+    <uses-permission android:name="com.termux.nix.permission.RUN_COMMAND" />
+    <!-- "Read screen" tile: one screen frame via MediaProjection (consent dialog every time),
+         which Android 14+ allows only from a foreground service of type mediaProjection -->
+    <!-- live camera (asked when it is first opened) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- the camera's Read mode (Aperture, same release key) may ask for text boxes and hand over
+         a photo (CameraBridge) -->
+    <permission
+        android:name="lineage.rango.read.permission.CAMERA_READ"
+        android:label="Use Read with Claude from the camera"
+        android:protectionLevel="signature" />
+
+    <queries>
+        <package android:name="com.termux.nix" />
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+    </queries>
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/ic_read"
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <!-- launcher: choose an image / take a photo; share target: any image.
+             configChanges: the answer survives folding/unfolding -->
+        <activity
+            android:name=".ReadActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- live camera: the TPU marks writing as you point, tap a box to read it -->
+        <activity
+            android:name=".LiveActivity"
+            android:exported="false"
+            android:label="Live camera"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <activity android:name=".History$Page" android:exported="false" android:label="History"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <provider
+            android:name=".CameraBridge"
+            android:authorities="lineage.rango.read.detect"
+            android:exported="true"
+            android:permission="lineage.rango.read.permission.CAMERA_READ" />
+
+        <!-- "Read screen" quick-settings tile → consent → one frame → ReadActivity -->
+        <service
+            android:name=".ScreenCapture$Tile"
+            android:exported="true"
+            android:label="Read screen"
+            android:icon="@drawable/ic_read_mono"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".ScreenCapture$Start"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".ScreenCapture$Grab"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- "Take a photo": the camera app writes into one file in this app's cache
+             (no gallery entry, no storage permission) -->
+        <provider
+            android:name=".CaptureProvider"
+            android:authorities="lineage.rango.read.capture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

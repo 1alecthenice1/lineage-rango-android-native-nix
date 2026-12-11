@@ -1,0 +1,736 @@
+From 9538673f2173c986065f8b3021d241325dd75aeb Mon Sep 17 00:00:00 2001
+From: lineage-rango <lineage-rango@localhost>
+Date: Sat, 5 Dec 2026 20:00:10 +0000
+Subject: [PATCH] Aperture: Read mode (text boxes from Read with Claude's TPU
+ detector, tap to read)
+
+A 'Read' camera mode next to Photo / Video / Scan, shown only when this ROM's
+Read with Claude app (lineage.rango.read) is installed. About 6 frames a second
+go to its CameraBridge provider (signature permission CAMERA_READ), which asks
+the TPU text detector in Nix-on-Droid for boxes (no Claude); the boxes are drawn
+over the viewfinder with CameraX's coordinate transform. A tap on a box takes a
+photo, cuts out that region and opens Read with Claude on it (read as a
+zoomed-in part); the shutter reads the whole view. Flash: off / torch, like Scan.
+---
+ app/src/main/AndroidManifest.xml              |   6 +
+ .../org/lineageos/aperture/CameraActivity.kt  | 131 +++++++++++++++++-
+ .../aperture/models/CameraConfiguration.kt    |  11 ++
+ .../lineageos/aperture/models/CameraMode.kt   |   6 +
+ .../org/lineageos/aperture/read/ReadClaude.kt |  61 ++++++++
+ .../aperture/read/ReadImageAnalyzer.kt        |  93 +++++++++++++
+ .../repositories/PreferencesRepository.kt     |   1 +
+ .../ui/views/CameraModeSelectorLayout.kt      |   6 +
+ .../aperture/ui/views/ReadOverlayView.kt      | 116 ++++++++++++++++
+ .../aperture/viewmodels/CameraViewModel.kt    |  20 ++-
+ app/src/main/res/layout/activity_camera.xml   |  10 ++
+ app/src/main/res/values/strings.xml           |   3 +
+ 12 files changed, 459 insertions(+), 5 deletions(-)
+ create mode 100644 app/src/main/java/org/lineageos/aperture/read/ReadClaude.kt
+ create mode 100644 app/src/main/java/org/lineageos/aperture/read/ReadImageAnalyzer.kt
+ create mode 100644 app/src/main/java/org/lineageos/aperture/ui/views/ReadOverlayView.kt
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 639a85e..fc0af94 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -22,6 +22,8 @@
+         android:name="android.permission.READ_EXTERNAL_STORAGE"
+         android:maxSdkVersion="28" />
+     <uses-permission android:name="android.permission.RECORD_AUDIO" />
++    <!-- Read mode: text boxes + reading through this ROM's Read with Claude (signature permission) -->
++    <uses-permission android:name="lineage.rango.read.permission.CAMERA_READ" />
+     <uses-permission
+         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+         android:maxSdkVersion="28" />
+@@ -33,6 +35,10 @@
+         <package android:name="org.lineageos.aperture.auto_generated_rro_vendor__" />
+     </queries>
+ 
++    <queries>
++        <package android:name="lineage.rango.read" />
++    </queries>
++
+     <application
+         android:name=".ApertureApplication"
+         android:enableOnBackInvokedCallback="true"
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index 5d3c6fa..558391c 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -141,6 +141,14 @@ import java.io.ByteArrayInputStream
+ import java.io.FileNotFoundException
+ import java.io.InputStream
+ import kotlin.math.abs
++import android.graphics.Bitmap
++import android.graphics.Matrix
++import android.graphics.RectF
++import androidx.camera.core.ImageCaptureException
++import androidx.camera.core.ImageProxy
++import org.lineageos.aperture.read.ReadClaude
++import org.lineageos.aperture.ui.views.ReadOverlayView
++import java.io.ByteArrayOutputStream
+ import kotlin.reflect.safeCast
+ import androidx.camera.core.CameraState as CameraXCameraState
+ 
+@@ -164,6 +172,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     private val googleLensButton by lazy { findViewById<ImageButton>(R.id.googleLensButton) }
+     private val gridButton by lazy { findViewById<Button>(R.id.gridButton) }
+     private val gridView by lazy { findViewById<GridView>(R.id.gridView) }
++    private val readOverlayView by lazy { findViewById<ReadOverlayView>(R.id.readOverlayView) }
++    private var readCapturing = false
+     private val islandView by lazy { findViewById<IslandView>(R.id.islandView) }
+     private val lensSelectorLayout by lazy { findViewById<LensSelectorLayout>(R.id.lensSelectorLayout) }
+     private val levelerView by lazy { findViewById<LevelerView>(R.id.levelerView) }
+@@ -457,6 +467,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             if (zoomGestureDetector.onTouchEvent(event) && zoomGestureDetectorIsInProgress) {
+                 return@setOnTouchListener true
+             }
++            // Read mode: a tap on a text box reads that region (elsewhere: focus as usual)
++            if (viewModel.cameraMode.value == CameraMode.READ && event.action == MotionEvent.ACTION_UP) {
++                readOverlayView.boxAt(event.x, event.y)?.let {
++                    readRegion(it)
++                    return@setOnTouchListener true
++                }
++            }
+             return@setOnTouchListener gestureDetector.onTouchEvent(event)
+         }
+         viewFinder.setOnClickListener {
+@@ -533,6 +550,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 else -> {}
+             }
+ 
++            if (viewModel.cameraMode.value == CameraMode.READ) {
++                readRegion(null)            // the whole view
++                return@setOnClickListener
++            }
++
+             startTimerAndRun {
+                 when (viewModel.cameraMode.value) {
+                     CameraMode.PHOTO -> viewModel.takePhoto()
+@@ -712,6 +734,18 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             }
+         }
+ 
++        launch {
++            viewModel.readImageAnalyzer.detection.collectLatest { detection ->
++                readOverlayView.update(detection, viewFinder)
++            }
++        }
++
++        launch {
++            viewModel.readImageAnalyzer.starting.collectLatest { starting ->
++                readOverlayView.starting = starting
++            }
++        }
++
+         launch {
+             viewModel.cameraMode.collectLatest { cameraMode ->
+                 // Hide secondary top bar
+@@ -724,8 +758,12 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 videoDynamicRangeButton.isVisible = cameraMode == CameraMode.VIDEO
+                 micButton.isVisible = cameraMode == CameraMode.VIDEO
+ 
++                // Read mode: boxes over the viewfinder, analysis only while in Read
++                readOverlayView.isVisible = cameraMode == CameraMode.READ
++                viewModel.readImageAnalyzer.enabled = cameraMode == CameraMode.READ
++
+                 // Update secondary bottom bar buttons
+-                proButton.isVisible = cameraMode != CameraMode.QR
++                proButton.isVisible = cameraMode != CameraMode.QR && cameraMode != CameraMode.READ
+                 googleLensButton.isVisible = cameraMode == CameraMode.QR && isGoogleLensAvailable
+ 
+                 // Update primary bar buttons
+@@ -749,12 +787,14 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                         else -> startShutterAnimation(ShutterAnimation.InitVideo)
+                     }
+ 
+-                    CameraMode.QR, null -> when (newCameraMode) {
++                    CameraMode.QR, CameraMode.READ, null -> when (newCameraMode) {
+                         CameraMode.PHOTO -> startShutterAnimation(ShutterAnimation.InitPhoto)
+ 
+                         CameraMode.VIDEO -> startShutterAnimation(ShutterAnimation.InitVideo)
+ 
+                         CameraMode.QR -> {}
++
++                        CameraMode.READ -> startShutterAnimation(ShutterAnimation.InitPhoto)
+                     }
+                 }
+             }
+@@ -1608,6 +1648,16 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+                 CameraController.IMAGE_ANALYSIS
+             }
++
++            is CameraConfiguration.Read -> {
++                viewModel.cameraController.setImageAnalysisAnalyzer(
++                    viewModel.cameraExecutor, viewModel.readImageAnalyzer
++                )
++                viewModel.cameraController.imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
++                viewModel.cameraController.imageOutputFormat = ImageCapture.OUTPUT_FORMAT_JPEG
++
++                CameraController.IMAGE_ANALYSIS or CameraController.IMAGE_CAPTURE
++            }
+         }
+ 
+         // Get the camera selector
+@@ -1727,6 +1777,83 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         }
+     }
+ 
++    /**
++     * Read mode: take a photo, cut out [region] (normalized to the analysed frame; null = the
++     * whole view), hand it to Read with Claude and open the reading.
++     */
++    private fun readRegion(region: RectF?) {
++        if (readCapturing) {
++            return
++        }
++        readCapturing = true
++        viewModel.cameraController.takePicture(
++            viewModel.cameraExecutor,
++            object : ImageCapture.OnImageCapturedCallback() {
++                override fun onCaptureSuccess(image: ImageProxy) {
++                    val jpeg = image.use { proxy ->
++                        val rotation = proxy.imageInfo.rotationDegrees
++                        val raw = proxy.toBitmap()
++                        val upright = if (rotation != 0) {
++                            Bitmap.createBitmap(
++                                raw, 0, 0, raw.width, raw.height,
++                                Matrix().apply { postRotate(rotation.toFloat()) }, true
++                            )
++                        } else {
++                            raw
++                        }
++                        val part = region?.let { r ->
++                            val w = upright.width
++                            val h = upright.height
++                            val bw = r.width() * w
++                            val bh = r.height() * h
++                            val padX = maxOf(bw * 0.06f, bh * 0.5f)
++                            val padY = bh * 0.35f
++                            val x0 = (r.left * w - padX).toInt().coerceIn(0, w - 1)
++                            val y0 = (r.top * h - padY).toInt().coerceIn(0, h - 1)
++                            val x1 = (r.right * w + padX).toInt().coerceIn(x0 + 1, w)
++                            val y1 = (r.bottom * h + padY).toInt().coerceIn(y0 + 1, h)
++                            if (x1 - x0 >= 16 && y1 - y0 >= 16) {
++                                Bitmap.createBitmap(upright, x0, y0, x1 - x0, y1 - y0)
++                            } else {
++                                null
++                            }
++                        } ?: upright
++                        val scale = minOf(1f, 4096f / maxOf(part.width, part.height))
++                        val out = if (scale < 1f) {
++                            Bitmap.createScaledBitmap(
++                                part, (part.width * scale).toInt(), (part.height * scale).toInt(), true
++                            )
++                        } else {
++                            part
++                        }
++                        ByteArrayOutputStream().also {
++                            out.compress(Bitmap.CompressFormat.JPEG, 92, it)
++                        }.toByteArray()
++                    }
++                    runOnUiThread {
++                        readCapturing = false
++                        dismissKeyguardAndRun {
++                            if (!ReadClaude.read(this@CameraActivity, jpeg, region != null)) {
++                                Toast.makeText(
++                                    this@CameraActivity, R.string.read_mode_failed, Toast.LENGTH_SHORT
++                                ).show()
++                            }
++                        }
++                    }
++                }
++
++                override fun onError(exception: ImageCaptureException) {
++                    runOnUiThread {
++                        readCapturing = false
++                        Toast.makeText(
++                            this@CameraActivity, R.string.read_mode_failed, Toast.LENGTH_SHORT
++                        ).show()
++                    }
++                }
++            }
++        )
++    }
++
+     private fun dismissKeyguardAndRun(runnable: () -> Unit) {
+         if (!keyguardManager.isKeyguardLocked) {
+             runnable()
+diff --git a/app/src/main/java/org/lineageos/aperture/models/CameraConfiguration.kt b/app/src/main/java/org/lineageos/aperture/models/CameraConfiguration.kt
+index f9bfe1d..da181b5 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/CameraConfiguration.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/CameraConfiguration.kt
+@@ -120,4 +120,15 @@ sealed interface CameraConfiguration {
+         override val extensionMode = ExtensionMode.NONE
+         override val camera2Options = Camera2Options.DEFAULT
+     }
++
++    /**
++     * Read mode configuration: text boxes from Read with Claude's TPU detector, tap to read.
++     */
++    data class Read(
++        override val camera: Camera,
++    ) : CameraConfiguration {
++        override val cameraMode = CameraMode.READ
++        override val extensionMode = ExtensionMode.NONE
++        override val camera2Options = Camera2Options.DEFAULT
++    }
+ }
+diff --git a/app/src/main/java/org/lineageos/aperture/models/CameraMode.kt b/app/src/main/java/org/lineageos/aperture/models/CameraMode.kt
+index 1197537..29b0f6d 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/CameraMode.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/CameraMode.kt
+@@ -28,4 +28,10 @@ enum class CameraMode(
+             FlashMode.TORCH,
+         ),
+     ),
++    READ(
++        setOf(
++            FlashMode.OFF,
++            FlashMode.TORCH,
++        ),
++    ),
+ }
+diff --git a/app/src/main/java/org/lineageos/aperture/read/ReadClaude.kt b/app/src/main/java/org/lineageos/aperture/read/ReadClaude.kt
+new file mode 100644
+index 0000000..65ea9a8
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/read/ReadClaude.kt
+@@ -0,0 +1,61 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.aperture.read
++
++import android.app.Activity
++import android.content.Context
++import android.content.Intent
++import android.graphics.RectF
++import android.net.Uri
++import android.os.Bundle
++import android.util.Log
++
++/**
++ * Read mode's link to "Read with Claude" (lineage.rango.read, this ROM's text-reading app):
++ * text boxes for a frame from its TPU text detector, and a photo handed over for reading. Its
++ * provider requires a signature permission, so only this ROM's Aperture can use it.
++ */
++object ReadClaude {
++    private const val LOG_TAG = "ApertureRead"
++    private const val PACKAGE = "lineage.rango.read"
++    private const val AUTHORITY = "lineage.rango.read.detect"
++    private val DETECT = Uri.parse("content://$AUTHORITY")
++    private val STASH = Uri.parse("content://$AUTHORITY/stash")
++    private val LIVE = Uri.parse("content://lineage.rango.read.capture/live.jpg")
++
++    fun isAvailable(context: Context) =
++        context.packageManager.resolveContentProvider(AUTHORITY, 0) != null
++
++    /** boxes (x0, y0, x1, y1 in the JPEG's pixels), or null while the detector is starting */
++    fun detect(context: Context, jpeg: ByteArray): List<RectF>? {
++        val result = try {
++            context.contentResolver.call(DETECT, "detect", null, Bundle().apply { putByteArray("jpeg", jpeg) })
++        } catch (e: Exception) {
++            Log.w(LOG_TAG, "detect: $e")
++            null
++        } ?: return null
++        val f = result.getFloatArray("boxes") ?: return null
++        return (0 until f.size / 4).map { RectF(f[4 * it], f[4 * it + 1], f[4 * it + 2], f[4 * it + 3]) }
++    }
++
++    /** hand the photo to Read with Claude and open the reading; crop = a tapped region */
++    fun read(activity: Activity, jpeg: ByteArray, crop: Boolean): Boolean {
++        return try {
++            activity.contentResolver.openOutputStream(STASH, "wt")?.use { it.write(jpeg) } ?: return false
++            activity.startActivity(
++                Intent(Intent.ACTION_SEND)
++                    .setClassName(PACKAGE, "$PACKAGE.ReadActivity")
++                    .setType("image/jpeg")
++                    .putExtra(Intent.EXTRA_STREAM, LIVE)
++                    .putExtra("crop", crop)
++            )
++            true
++        } catch (e: Exception) {
++            Log.w(LOG_TAG, "read: $e")
++            false
++        }
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/read/ReadImageAnalyzer.kt b/app/src/main/java/org/lineageos/aperture/read/ReadImageAnalyzer.kt
+new file mode 100644
+index 0000000..dad795b
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/read/ReadImageAnalyzer.kt
+@@ -0,0 +1,93 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.aperture.read
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.Matrix
++import android.graphics.RectF
++import android.os.SystemClock
++import androidx.camera.core.ImageAnalysis
++import androidx.camera.core.ImageProxy
++import androidx.camera.view.TransformExperimental
++import androidx.camera.view.transform.ImageProxyTransformFactory
++import androidx.camera.view.transform.OutputTransform
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import java.io.ByteArrayOutputStream
++
++/**
++ * Read mode: ~6 frames a second go to Read with Claude's TPU text detector; the boxes come back
++ * in the upright frame's pixels together with the [OutputTransform] that maps them onto the
++ * viewfinder. No Claude here — reading starts only on a tap.
++ */
++class ReadImageAnalyzer(private val context: Context) : ImageAnalysis.Analyzer {
++    data class Detection(
++        val boxes: List<RectF>,
++        val width: Int,
++        val height: Int,
++        val transform: OutputTransform,
++    )
++
++    private val _detection = MutableStateFlow<Detection?>(null)
++    val detection: StateFlow<Detection?> = _detection
++
++    private val _starting = MutableStateFlow(false)
++    val starting: StateFlow<Boolean> = _starting
++
++    @Volatile
++    var enabled = false
++        set(value) {
++            field = value
++            if (!value) _detection.value = null
++        }
++
++    private var lastFrame = 0L
++
++    @androidx.annotation.OptIn(markerClass = [TransformExperimental::class])
++    private val transformFactory = ImageProxyTransformFactory().apply {
++        isUsingRotationDegrees = true
++        isUsingCropRect = false
++    }
++
++    @androidx.annotation.OptIn(markerClass = [TransformExperimental::class])
++    override fun analyze(image: ImageProxy) {
++        image.use {
++            val now = SystemClock.elapsedRealtime()
++            if (!enabled || now - lastFrame < FRAME_MS) {
++                return
++            }
++            lastFrame = now
++
++            val rotation = image.imageInfo.rotationDegrees
++            val raw = image.toBitmap()
++            val upright = if (rotation != 0) {
++                Bitmap.createBitmap(
++                    raw, 0, 0, raw.width, raw.height,
++                    Matrix().apply { postRotate(rotation.toFloat()) }, true
++                )
++            } else {
++                raw
++            }
++            val jpeg = ByteArrayOutputStream().also {
++                upright.compress(Bitmap.CompressFormat.JPEG, 75, it)
++            }.toByteArray()
++
++            val boxes = ReadClaude.detect(context, jpeg)
++            _starting.value = boxes == null
++            if (boxes == null || !enabled) {
++                return
++            }
++            _detection.value = Detection(
++                boxes, upright.width, upright.height, transformFactory.getOutputTransform(image)
++            )
++        }
++    }
++
++    companion object {
++        private const val FRAME_MS = 160L
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/repositories/PreferencesRepository.kt b/app/src/main/java/org/lineageos/aperture/repositories/PreferencesRepository.kt
+index 0d249b8..7b732e4 100644
+--- a/app/src/main/java/org/lineageos/aperture/repositories/PreferencesRepository.kt
++++ b/app/src/main/java/org/lineageos/aperture/repositories/PreferencesRepository.kt
+@@ -91,6 +91,7 @@ class PreferencesRepository(
+                 CameraMode.PHOTO -> "photo"
+                 CameraMode.VIDEO -> "video"
+                 CameraMode.QR -> "qr"
++                CameraMode.READ -> "read"
+             }
+         },
+     ).asPreferenceHolder()
+diff --git a/app/src/main/java/org/lineageos/aperture/ui/views/CameraModeSelectorLayout.kt b/app/src/main/java/org/lineageos/aperture/ui/views/CameraModeSelectorLayout.kt
+index a32f3df..2bbd518 100644
+--- a/app/src/main/java/org/lineageos/aperture/ui/views/CameraModeSelectorLayout.kt
++++ b/app/src/main/java/org/lineageos/aperture/ui/views/CameraModeSelectorLayout.kt
+@@ -5,6 +5,7 @@
+ 
+ package org.lineageos.aperture.ui.views
+ 
++import org.lineageos.aperture.read.ReadClaude
+ import android.animation.ValueAnimator
+ import android.content.Context
+ import android.util.AttributeSet
+@@ -44,6 +45,10 @@ class CameraModeSelectorLayout @JvmOverloads constructor(
+         inflate(context, R.layout.camera_mode_selector_layout, this)
+ 
+         for (cameraMode in CameraMode.entries) {
++            // Read mode needs this ROM's Read with Claude app
++            if (cameraMode == CameraMode.READ && !ReadClaude.isAvailable(context)) {
++                continue
++            }
+             cameraToButton[cameraMode] = MaterialButton::class.cast(
+                 layoutInflater.inflate(
+                     R.layout.camera_mode_button, this, false
+@@ -54,6 +59,7 @@ class CameraModeSelectorLayout @JvmOverloads constructor(
+                         CameraMode.PHOTO -> R.string.camera_mode_photo
+                         CameraMode.VIDEO -> R.string.camera_mode_video
+                         CameraMode.QR -> R.string.camera_mode_qr
++                        CameraMode.READ -> R.string.camera_mode_read
+                     }
+                 )
+                 setOnClickListener { onModeSelectedCallback(cameraMode) }
+diff --git a/app/src/main/java/org/lineageos/aperture/ui/views/ReadOverlayView.kt b/app/src/main/java/org/lineageos/aperture/ui/views/ReadOverlayView.kt
+new file mode 100644
+index 0000000..c2e0baf
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/ui/views/ReadOverlayView.kt
+@@ -0,0 +1,116 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.aperture.ui.views
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.RectF
++import android.util.AttributeSet
++import android.view.View
++import androidx.camera.view.PreviewView
++import androidx.camera.view.TransformExperimental
++import androidx.camera.view.transform.CoordinateTransform
++import org.lineageos.aperture.read.ReadImageAnalyzer
++import kotlin.math.hypot
++
++/**
++ * Read mode: the text boxes over the viewfinder. Keeps each box both on screen (for drawing and
++ * taps) and normalized to the analysed frame (to cut the same region out of the photo).
++ */
++class ReadOverlayView @JvmOverloads constructor(
++    context: Context,
++    attrs: AttributeSet? = null,
++) : View(context, attrs) {
++    private val density = resources.displayMetrics.density
++    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        style = Paint.Style.STROKE
++        strokeWidth = 2.5f * density
++        color = 0xFFA7C080.toInt()
++    }
++    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33A7C080 }
++
++    private val hintText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = 0xFFD3C6AA.toInt()
++        textSize = 15 * density
++        textAlign = Paint.Align.CENTER
++    }
++    private val hintBackground = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC2D353B.toInt() }
++    private val hint = context.getString(org.lineageos.aperture.R.string.read_mode_starting)
++
++    /** no answer from the text finder yet (it starts on the first frame, slower after a reboot) */
++    var starting = false
++        set(value) {
++            if (field != value) {
++                field = value
++                invalidate()
++            }
++        }
++
++    private var onScreen = listOf<RectF>()
++    private var normalized = listOf<RectF>()
++
++    @androidx.annotation.OptIn(markerClass = [TransformExperimental::class])
++    fun update(detection: ReadImageAnalyzer.Detection?, previewView: PreviewView) {
++        val target = previewView.outputTransform
++        if (detection == null || target == null) {
++            onScreen = listOf()
++            normalized = listOf()
++            invalidate()
++            return
++        }
++        val transform = CoordinateTransform(detection.transform, target)
++        val offset = IntArray(2).also { previewView.getLocationInWindow(it) }
++        val mine = IntArray(2).also { getLocationInWindow(it) }
++        onScreen = detection.boxes.map { box ->
++            RectF(box).also {
++                transform.mapRect(it)
++                it.offset((offset[0] - mine[0]).toFloat(), (offset[1] - mine[1]).toFloat())
++            }
++        }
++        normalized = detection.boxes.map {
++            RectF(
++                it.left / detection.width, it.top / detection.height,
++                it.right / detection.width, it.bottom / detection.height
++            )
++        }
++        invalidate()
++    }
++
++    /** the box under (or nearest to) a tap, normalized to the frame, or null */
++    fun boxAt(x: Float, y: Float): RectF? {
++        val slop = 14 * density
++        var best: Int? = null
++        var bestDistance = 48.0 * density
++        onScreen.forEachIndexed { i, r ->
++            if (RectF(r).apply { inset(-slop, -slop) }.contains(x, y)) {
++                return normalized[i]
++            }
++            val d = hypot((x - r.centerX()).toDouble(), (y - r.centerY()).toDouble())
++            if (d < bestDistance) {
++                bestDistance = d
++                best = i
++            }
++        }
++        return best?.let { normalized[it] }
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        val r = 6 * density
++        onScreen.forEach {
++            canvas.drawRoundRect(it, r, r, fill)
++            canvas.drawRoundRect(it, r, r, stroke)
++        }
++        if (starting && onScreen.isEmpty()) {
++            val w = hintText.measureText(hint) + 32 * density
++            val h = 36 * density
++            val cx = width / 2f
++            val top = height * 0.72f
++            canvas.drawRoundRect(cx - w / 2, top, cx + w / 2, top + h, h / 2, h / 2, hintBackground)
++            canvas.drawText(hint, cx, top + h / 2 - (hintText.descent() + hintText.ascent()) / 2, hintText)
++        }
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+index 2fc11c2..2d91271 100644
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -89,6 +89,7 @@ import org.lineageos.aperture.models.ShadingMode
+ import org.lineageos.aperture.models.ThermalStatus
+ import org.lineageos.aperture.models.TimerMode
+ import org.lineageos.aperture.qr.QrImageAnalyzer
++import org.lineageos.aperture.read.ReadImageAnalyzer
+ import org.lineageos.aperture.repositories.CameraRepository
+ import org.lineageos.aperture.utils.CameraSoundsUtils
+ import org.lineageos.aperture.utils.StorageUtils
+@@ -156,6 +157,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+      */
+     val qrImageAnalyzer = QrImageAnalyzer(applicationContext, viewModelScope)
+ 
++    /**
++     * Read mode image analyzer (text boxes from Read with Claude's TPU detector).
++     */
++    val readImageAnalyzer = ReadImageAnalyzer(applicationContext)
++
+     /**
+      * Do not emit here directly, use [emitEvent].
+      */
+@@ -361,7 +367,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         when (cameraConfiguration.cameraMode) {
+             CameraMode.PHOTO -> photoFlashMode
+             CameraMode.VIDEO -> videoFlashMode
+-            CameraMode.QR -> qrFlashMode
++            CameraMode.QR, CameraMode.READ -> qrFlashMode
+         }
+     }
+         .flowOn(Dispatchers.IO)
+@@ -421,7 +427,9 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         preferencesRepository.lastGridMode,
+         cameraConfiguration,
+     ) { gridMode, cameraConfiguration ->
+-        gridMode.takeIf { cameraConfiguration.cameraMode != CameraMode.QR } ?: GridMode.OFF
++        gridMode.takeIf {
++            cameraConfiguration.cameraMode != CameraMode.QR && cameraConfiguration.cameraMode != CameraMode.READ
++        } ?: GridMode.OFF
+     }
+         .flowOn(Dispatchers.IO)
+         .stateIn(
+@@ -911,6 +919,8 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+                     }
+ 
+                     is CameraConfiguration.Qr -> {}
++
++                    is CameraConfiguration.Read -> {}
+                 }
+             }
+         }
+@@ -1339,7 +1349,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+                     when (cameraConfiguration.cameraMode) {
+                         CameraMode.PHOTO -> preferencesRepository.photoFlashMode.value = it
+                         CameraMode.VIDEO -> preferencesRepository.videoFlashMode.value = it
+-                        CameraMode.QR -> qrFlashMode.value = it
++                        CameraMode.QR, CameraMode.READ -> qrFlashMode.value = it
+                     }
+                 }
+             }
+@@ -1730,6 +1740,10 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         CameraMode.QR -> CameraConfiguration.Qr(
+             camera = camera,
+         )
++
++        CameraMode.READ -> CameraConfiguration.Read(
++            camera = camera,
++        )
+     }
+ 
+     @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
+diff --git a/app/src/main/res/layout/activity_camera.xml b/app/src/main/res/layout/activity_camera.xml
+index d5f291f..bbefccd 100644
+--- a/app/src/main/res/layout/activity_camera.xml
++++ b/app/src/main/res/layout/activity_camera.xml
+@@ -56,6 +56,16 @@
+         app:layout_constraintStart_toStartOf="@+id/viewFinder"
+         app:layout_constraintTop_toTopOf="@+id/viewFinder" />
+ 
++    <org.lineageos.aperture.ui.views.ReadOverlayView
++        android:id="@+id/readOverlayView"
++        android:layout_width="0dp"
++        android:layout_height="0dp"
++        android:visibility="gone"
++        app:layout_constraintBottom_toBottomOf="@+id/viewFinder"
++        app:layout_constraintEnd_toEndOf="@+id/viewFinder"
++        app:layout_constraintStart_toStartOf="@+id/viewFinder"
++        app:layout_constraintTop_toTopOf="@+id/viewFinder" />
++
+     <org.lineageos.aperture.ui.views.LevelerView
+         android:id="@+id/levelerView"
+         android:layout_width="0dp"
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index b4997eb..c8ffb88 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -239,6 +239,9 @@
+     <string name="camera_mode_photo">Photo</string>
+     <string name="camera_mode_video">Video</string>
+     <string name="camera_mode_qr">Scan</string>
++    <string name="camera_mode_read">Read</string>
++    <string name="read_mode_failed">Read with Claude couldn\'t take the photo</string>
++    <string name="read_mode_starting">Starting the text finder…</string>
+ 
+     <!-- Video dynamic ranges -->
+     <string name="video_dynamic_range_sdr" translatable="false">SDR</string>
+-- 
+2.51.2
+

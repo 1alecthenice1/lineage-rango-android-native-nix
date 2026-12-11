@@ -107,7 +107,7 @@ final class Sense {
                 lm.registerGnssMeasurementsCallback(gm, h);
             }
             nm.notify(NOTE_ID, new Notification.Builder(app, Server.CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_menu_compass)
+                    .setSmallIcon(app.getResources().getIdentifier("ic_tile_skylog", "drawable", app.getPackageName()))
                     .setContentTitle("Sky & field logger")
                     .setContentText("GNSS + magnetometer for Nix-on-Droid, " + seconds + " s — no position kept")
                     .setOngoing(true).build());

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- chip outline + pins (cream) and a signal trace (green), inside the 66 dp safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#D3C6AA" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M41,37H67A4,4 0 0,1 71,41V67A4,4 0 0,1 67,71H41A4,4 0 0,1 37,67V41A4,4 0 0,1 41,37Z" />
+    <path android:strokeColor="#D3C6AA" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M46,37V30M54,37V30M62,37V30M46,71V78M54,71V78M62,71V78M37,46H30M37,54H30M37,62H30M71,46H78M71,54H78M71,62H78" />
+    <path android:strokeColor="#A7C080" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M43,56L48,56L51,47L57,63L60,52L65,56" />
+</vector>

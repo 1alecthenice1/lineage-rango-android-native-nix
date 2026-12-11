@@ -101,6 +101,65 @@ if [ -f "$st" ] && grep -q '^DONE' "$st"; then
   else ok "self-test ${age} h old, after the last ArtFeed change, $issues issue line(s)"; fi
 else note "no ArtFeed self-test log — run ./steps/artfeed-dev.sh selftest (phone on USB)"; fi
 
+# permissions the code needs but the manifest forgets (build 28: Bench crashed at launch —
+# JobScheduler wants ACCESS_NETWORK_STATE for a job with a network constraint)
+for m in extras/*/AndroidManifest.xml; do
+  a=$(dirname "$m"); n=$(basename "$a")
+  if grep -rqE 'setRequiredNetwork(Type)?\(' "$a/src" 2>/dev/null && ! grep -q 'android.permission.ACCESS_NETWORK_STATE' "$m"; then
+    err "$n schedules a job with a network constraint but lacks ACCESS_NETWORK_STATE (crashes at schedule())"
+  fi
+  if grep -rqE 'setExact(AndAllowWhileIdle)?\(' "$a/src" 2>/dev/null && ! grep -qE 'USE_EXACT_ALARM|SCHEDULE_EXACT_ALARM' "$m"; then
+    err "$n sets exact alarms but requests neither USE_EXACT_ALARM nor SCHEDULE_EXACT_ALARM"
+  fi
+done
+ok "extras: job/alarm permissions declared where the code needs them"
+
+# smoke test on the phone (steps/smoke-test.sh): a full pass after the last change in extras/
+st=~/.cache/lineage-rango/smoke-test.ok
+if [ ! -f "$st" ]; then err "no smoke test yet — run ./steps/smoke-test.sh (phone on USB, unlocked)"
+elif [ -n "$(find extras -type f -not -path 'extras/media/*' -newer "$st" -print -quit)" ]; then err "extras/ changed after the last smoke test — rerun ./steps/smoke-test.sh"
+else ok "smoke test passed $(cat "$st"), after the last change in extras/"; fi
+
+n_seed=$(cut -d' ' -f1 extras/media/bootanimation.seed 2>/dev/null)
+n_new=$(sed -n '1s/^# Build \([0-9]*\).*/\1/p' extras/NixBridge/res/raw/whatsnew.md 2>/dev/null)
+[ -n "$n_seed" ] && [ "$n_new" = "$n_seed" ] && ok "What's new notes are for build $n_seed" \
+  || err "extras/NixBridge/res/raw/whatsnew.md starts with build '${n_new:-?}', the build is $n_seed — update the notes"
+
+# build container: Ubuntu snapshot verified against the pinned base image (steps/apt-snapshot.sh)
+snap=$(sed -n 's/^ARG APT_SNAPSHOT=\(.*\)/\1/p' vm/Containerfile)
+basedate=$(sed -n 's/^# base image created: \(.*\)/\1/p' vm/Containerfile | tr -d -)
+if ! grep -qxF "# snapshot checked: $snap against base $(sed -n 's/^# base image created: //p' vm/Containerfile) (steps/apt-snapshot.sh)" vm/Containerfile; then
+  err "Ubuntu snapshot $snap isn't verified for the base image — run ./steps/apt-snapshot.sh (or --bump)"
+elif [ "${snap:0:8}" \< "$basedate" ]; then
+  err "Ubuntu snapshot $snap is older than the base image ($basedate) — ./steps/apt-snapshot.sh --bump"
+else
+  ok "Ubuntu snapshot $snap verified against the base image ($basedate)"
+fi
+grep -q 'Acquire::https::Verify-Peer=false' vm/Containerfile && ! grep -q '^RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates' vm/Containerfile \
+  && ok "nothing from the live Ubuntu mirror before the snapshot" || err "Containerfile installs from the live mirror before the snapshot (drift → 'held broken packages')"
+
+sec "3c ReadClaude"
+if ./steps/read-dev.sh build > "$scratch/rc" 2>&1; then ok "compiles with -Werror (javac, d8, aapt2)"
+else err "ReadClaude build failed:"; tail -15 "$scratch/rc" | sed 's/^/    /'; fi
+n=0
+for p in $(grep -o 'uses-permission android:name="android.permission.[A-Z_]*"' extras/ReadClaude/AndroidManifest.xml | sed 's/.*permission\.\([A-Z_]*\)"/\1/'); do
+  case "$p" in FOREGROUND_SERVICE|FOREGROUND_SERVICE_MEDIA_PROJECTION|CAMERA) ;; *) err "ReadClaude requests android.permission.$p — privileged ones need a privapp-permissions XML"; n=1 ;; esac
+done
+[ "$n" = 0 ] && ok "only normal + runtime framework permissions (foreground service for Read screen, camera for Live)"
+grep -q 'com.termux.nix.permission.RUN_COMMAND' extras/ReadClaude/default-permissions-lineage.rango.read.xml \
+  && ok "RUN_COMMAND pre-granted (default-permissions)" || err "ReadClaude: RUN_COMMAND not in default-permissions"
+grep -q '^PRODUCT_PACKAGES += ReadClaude' extras/extras.mk && ok "in PRODUCT_PACKAGES" || err "ReadClaude not in extras.mk PRODUCT_PACKAGES"
+
+sec "3d Bench"
+if ./steps/bench-dev.sh build > "$scratch/bench" 2>&1; then ok "compiles with -Werror (javac, d8, aapt2)"
+else err "Bench build failed:"; tail -15 "$scratch/bench" | sed 's/^/    /'; fi
+for p in $(grep -o 'uses-permission android:name="android.permission.[A-Z_]*"' extras/Bench/AndroidManifest.xml | sed 's/.*permission\.\([A-Z_]*\)"/\1/'); do
+  case "$p" in INTERNET|ACCESS_NETWORK_STATE|RECEIVE_BOOT_COMPLETED) ;; *) err "Bench requests android.permission.$p — privileged ones need a privapp-permissions XML" ;; esac
+done
+grep -q 'com.termux.nix.permission.RUN_COMMAND' extras/Bench/default-permissions-lineage.rango.bench.xml \
+  && ok "RUN_COMMAND pre-granted (default-permissions)" || err "Bench: RUN_COMMAND not in default-permissions"
+grep -q '^PRODUCT_PACKAGES += Bench' extras/extras.mk && ok "in PRODUCT_PACKAGES" || err "Bench not in extras.mk PRODUCT_PACKAGES"
+
 sec "4 extras"
 n=0
 while read -r src; do
@@ -148,7 +207,7 @@ else
 fi
 
 sec "6 patches onto today's upstream"
-ip=$(. ./.gcp.env 2>/dev/null; NAME=${NAME:-lineage-builder}; ZONE=${ZONE:-us-central1-a}
+ip=$(. ./.gcp.env 2>/dev/null; NAME=${NAME:-lineage-builder}; ZONE=${ZONE:-$(cat "$HOME/.cache/lineage-rango/zone" 2>/dev/null || echo us-central1-a)}
      "$(nix build --no-link --print-out-paths --inputs-from "$(dirname "$0")/.." "nixpkgs#google-cloud-sdk")/bin/gcloud" \
        --project "$PROJECT" compute instances describe "$NAME" --zone "$ZONE" \
        --format='value(networkInterfaces[0].accessConfigs[0].natIP)' 2>/dev/null)

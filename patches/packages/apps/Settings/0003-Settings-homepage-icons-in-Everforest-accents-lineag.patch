@@ -1,0 +1,62 @@
+From fc875645ad74b24f5f03809026846b20c7a9ebe2 Mon Sep 17 00:00:00 2001
+From: lineage-rango <builder@localhost>
+Date: Mon, 7 Dec 2026 00:41:47 +0000
+Subject: [PATCH] Settings: homepage icons in Everforest accents
+ (lineage-rango)
+
+Night mode: the dashboard's category icon circles use Everforest dark
+accents (blue, aqua, purple, orange, yellow, green, red, grey) with glyphs
+in the theme background colour #2D353B, instead of Material's bright
+palette-80 blue/pink/violet/yellow. Light mode unchanged.
+---
+ res/values-night/colors.xml | 34 +++++++++++++++++++++++-----------
+ 1 file changed, 23 insertions(+), 11 deletions(-)
+
+diff --git a/res/values-night/colors.xml b/res/values-night/colors.xml
+index 386a7630151..6da35defb45 100644
+--- a/res/values-night/colors.xml
++++ b/res/values-night/colors.xml
+@@ -17,17 +17,29 @@
+ <resources
+     xmlns:androidprv="http://schemas.android.com/apk/prv/res/android">
+ 
+-    <!-- Dashboard/homepage icon colors -->
+-    <color name="homepage_blue_variant_bg">@color/m3_ref_palette_blue_variant80</color>
+-    <color name="homepage_blue_bg">@color/m3_ref_palette_blue80</color>
+-    <color name="homepage_pink_bg">@color/m3_ref_palette_pink80</color>
+-    <color name="homepage_orange_bg">@color/m3_ref_palette_orange80</color>
+-    <color name="homepage_yellow_bg">@color/m3_ref_palette_yellow80</color>
+-    <color name="homepage_green_bg">@color/m3_ref_palette_green80</color>
+-    <color name="homepage_grey_bg">@color/m3_ref_palette_grey80</color>
+-    <color name="homepage_cyan_bg">@color/m3_ref_palette_cyan80</color>
+-    <color name="homepage_red_bg">@color/m3_ref_palette_red80</color>
+-    <color name="homepage_purple_bg">@color/m3_ref_palette_purple80</color>
++    <!-- Dashboard/homepage icon colors — lineage-rango: Everforest dark accents, glyphs in the
++         theme background colour (matches the launcher's pigment dabs and the ROM's apps) -->
++    <color name="homepage_blue_variant_bg">#7FBBB3</color>
++    <color name="homepage_blue_bg">#83C092</color>
++    <color name="homepage_pink_bg">#D699B6</color>
++    <color name="homepage_orange_bg">#E69875</color>
++    <color name="homepage_yellow_bg">#DBBC7F</color>
++    <color name="homepage_green_bg">#A7C080</color>
++    <color name="homepage_grey_bg">#9DA9A0</color>
++    <color name="homepage_cyan_bg">#83C092</color>
++    <color name="homepage_red_bg">#E67E80</color>
++    <color name="homepage_purple_bg">#D699B6</color>
++    <color name="homepage_blue_variant_fg">#2D353B</color>
++    <color name="homepage_blue_fg">#2D353B</color>
++    <color name="homepage_pink_fg">#2D353B</color>
++    <color name="homepage_orange_fg">#2D353B</color>
++    <color name="homepage_yellow_fg">#2D353B</color>
++    <color name="homepage_green_fg">#2D353B</color>
++    <color name="homepage_grey_fg">#2D353B</color>
++    <color name="homepage_cyan_fg">#2D353B</color>
++    <color name="homepage_red_fg">#2D353B</color>
++    <color name="homepage_purple_fg">#2D353B</color>
++    <color name="homepage_generic_icon_background">#7FBBB3</color>
+ 
+     <color name="contextual_card_background">@*android:color/material_grey_900</color>
+     <color name="notification_importance_button_unselected">#5F6368</color>
+-- 
+2.51.2
+

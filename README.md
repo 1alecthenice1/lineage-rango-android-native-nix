@@ -14,11 +14,38 @@ The device-independent native-Nix part is published separately and documented th
 repository is its worked example: the complete build, signing, relock and update
 pipeline for one device.
 
-Status (2026-11-22): build 13 on the phone, bootloader locked with our key. Native Nix
-test suite all passing (glibc programs, `home-manager switch`, local builds, Python
-multiprocessing, interactive bash). Updates install via the Updater app (local
-update) **and** recovery sideload, both accepting only our key. No root (Magisk is
-optional at signing time, off since build 10).
+Status (2026-12-11): 32 builds since the first on 2026-11-13, each installed on the
+phone as a signed update with the bootloader locked with our key. Native Nix test
+suite all passing (glibc programs, `home-manager switch`, local builds, Python
+multiprocessing, interactive bash). Updates install via the Updater app (from our
+own update server or a local file) **and** recovery sideload, all accepting only our
+key. No root (Magisk is optional at signing time, off since build 10).
+
+## Engineering highlights
+
+The short version, for readers who don't build Android:
+
+- **Change control.** Nothing reaches the phone unchecked. Before a build, a script
+  checks that every patch still applies to today's upstream code and that the
+  public copy of this repo contains no personal details. After it, a second script
+  checks the output (every patch present, signing and update rules, every added
+  app). Updates are signed, and the phone accepts only our key.
+- **Fault-tolerant, cost-controlled cloud work.** Builds run on a 56-core spot VM:
+  about half the normal price, but Google may reclaim it at any time. The pipeline
+  notices, starts a new VM (in another zone if needed; the last try on a regular VM)
+  and resumes from a build cache. Build 32 was reclaimed 30 minutes in and
+  finished without anyone stepping in. About $2.20 a build; nothing runs between
+  builds, a hard time limit ends a forgotten VM, and a budget alert watches the
+  account.
+- **Least privilege and key custody.** The cloud VM never sees a signing key; it
+  can only upload to one bucket (upload-only service account). Signing happens at
+  home, the keys stay there, and their backup is encrypted.
+- **Alerting.** A phone notification at every outcome (ready, failed, VM reclaimed,
+  VM unreachable, VM left running and costing money), with step names only, no
+  log contents.
+- **Written findings.** Every non-obvious failure (verified boot refusing a
+  relock, a crash loop in a system app, fingerprint enrollment hanging) is written
+  down below with its cause and fix.
 
 ## In plain terms
 
@@ -43,10 +70,16 @@ The rest of this page is the full technical record.
                                                └─ podman: Ubuntu 24.04 container
  steps/bucket-setup.sh (once)  ────────────▶  build bucket (14-day lifecycle) +
                                                upload-only service account
- steps/build.sh      ───────────────────────▶     repo sync, extract blobs from
-                                                  Google's factory image, build,
-                                                  upload output + READY to the bucket
+ steps/apt-snapshot.sh (when the base image or snapshot changes): pins the build
+                     container's Ubuntu snapshot to one verified against the base image
+ steps/build.sh      ───────────────────────▶     restore build cache (.repo, ccache,
+                                                  factory image) from the bucket, repo
+                                                  sync (early cache save of .repo +
+                                                  factory right after it), extract blobs,
+                                                  build, save ccache, upload + READY
  steps/after-build.sh  waits for READY ◀──────  bucket: target-files, otatools,
+   │                   (spot preemption → new VM + restart by itself, ≤ 2×, the last
+   │                    on a standard VM; steps/cache-prune.sh drops unused cache sets)
    ├ steps/fetch.sh    ◀──────────────────────    manifest, build.log, SHA256SUMS
    ├ steps/check-build.sh
    └ steps/vm-delete.sh ────────────────────▶  (VM deleted; Google also ends it
@@ -89,6 +122,10 @@ The rest of this page is the full technical record.
 | Art feed instead of Google's news on the page left of the home screen (build 12+): public-domain works from The Met, Cleveland, Art Institute of Chicago, Rijksmuseum, Wellcome Collection, SMK and (with free keys in `extras/ArtFeed/res/values/keys.xml`) Europeana and the Smithsonian (American Art, Portrait Gallery, Asian Art, Cooper Hewitt, African American History, Hirshhorn; build 14+); modern + contemporary works (1945–, shown with the museum's © line) from Chicago, (with a key) Harvard Art Museums and Creative Commons–licensed works on Europeana (licence on the card; build 14+) — photography by the people who took it — Wikimedia Commons featured pictures and iNaturalist wildlife observations (build 14+); build 17+: the National Gallery of Art, Washington (open-access works from its CC0 open data, compact lists built by `steps/nga-index.py`), paintings with free images from 12 museums via Wikidata (Nationalmuseum Stockholm, National Gallery London, Prado, Hermitage, Uffizi, …) plus the Yale Center for British Art, Biodiversity Heritage Library plates (via Wikimedia Commons) and Library of Congress collections marked "No known restrictions" (photochroms, Japanese prints, WPA posters, FSA/OWI colour photographs); weighted by source, departments in shuffled rotation; an unreachable source sits out 30 min–6 h; Search (build 15+): works seen + saved by meaning, plus the museums' keyword search re-ranked by meaning — embeddings from the NPU model in Nix-on-Droid (EmbeddingGemma 2 text+vision, Tensor G5; the feed starts it through Nix-on-Droid's RUN_COMMAND, pre-granted by the ROM), over an abstract socket that `patches/system/sepolicy` 0003 opens to the art feed only; without Nix-on-Droid it falls back to keyword search; "More like this" on a card, share a photo → "Find art like this", daily art wallpaper from favourites or new works (⋯ menu; build 15+); tap an image for a full-screen zoom view (pinch, pan, double-tap; full size unless metered; build 14+), favourites (long-press, "Saved"), set as wallpaper (home / lock / both, larger rendition where the museum has one), no repeats across restarts (last 5,000), opens at once with the last batch, 600 px images on metered networks (build 13+); build 26+: **Claude on a card** — Tell me more, Read the text (transcription + translation of inscriptions, calligraphy, seals), Read text here in the zoom view, follow-up questions — through Claude Code in Nix-on-Droid on the user's own login, no API key, no tools; build 27+: an on-device text detector on the TPU finds the writing first and Claude gets full-resolution crops of it (+91 % characters read vs build 26 on 40 museum inscriptions; [docs/art-feed-claude.md](docs/art-feed-claude.md)) | `extras/ArtFeed`, `patches/packages/apps/Launcher3`; dev build + phone install: `steps/artfeed-dev.sh`; every source checked on the phone (listings, images incl. metered, card text, renderings): `steps/artfeed-dev.sh selftest` |
 | Nix bridge (build 16+): the Nix environment in Nix-on-Droid can set the clipboard, post notifications, add files to the media index, open URLs or media files and share any file or text through the share sheet (bytes sent over the socket, served read-only to the chosen app for a day); build 18+: battery/charging/thermal/network status (`droid when --charging --cool -- CMD` for heavy jobs), microphone recording as 16 kHz PCM (permission asked on first use, notification with Stop while it runs), USB devices handed over as an open descriptor after Android's own permission dialog (libusb_wrap_sys_device, like termux-usb), and "Share → Nix-on-Droid" in every app's share sheet (save / transcribe / photos like it / summarize, run by `nix-inbox` through a pre-granted RUN_COMMAND), and a "Photo search" app (launcher icon): your photos by meaning on the NPU, searched by `nix-photo-search` in Nix-on-Droid and shown as a grid (tap opens, long press shares); "photos like this" from the share sheet lands there too; an overnight job (Android's JobScheduler: charging + idle, once a day) runs `nix-nightly`, which indexes new photos and notes when the phone is cool; a P-256 key in the Titan M2 (StrongBox) that signs only after a fingerprint, every time — used by `droid-agent`, the phone's SSH agent; the YubiKey's PIV application over NFC for age/sops decryption (an allowlist of PIV commands: select, verify PIN, ECDH in the retired slots 82–95, read their certificates and the serial — nothing that writes, and never slot 9c); skylog sensing for the Nix side — GNSS satellites + receiver gain per band, magnetometer, pressure, light, one line per second, GNSS fixes dropped so no position is ever recorded — with an optional 15-minute sampler job, and rfscan (Wi-Fi access points, Bluetooth LE advertisers, cell towers; location + nearby-devices permissions asked on first use); Nix-on-Droid runs at `levelFrom=user` since build 17 so its MLS level matches the privileged apps' — a persistent system app on the abstract socket `@lineage.rango.nixbridge` that answers only Nix-on-Droid; `patches/system/sepolicy` 0004 lets that app's domain connect; client `droid` in the phone's Nix configuration | `extras/NixBridge`, [docs/nix-bridge.md](docs/nix-bridge.md) (incl. native vs proot measurements); dev build + protocol test on the phone: `steps/nixbridge-dev.sh test` |
 | Workstation (build 24+, terminal tabs 25+): Claude Code on the unfolded Fold in one native screen — chat with Keep / Drop diff cards and Allow / Deny permission cards, file browser + CodeMirror editor, terminal tabs (Termux's emulator, shells in tmux, Reconnect for remote tabs, Run / Attach to chat), offline dictation, notifications, layouts that follow the fold. The agent (Claude Agent SDK) runs unprivileged in the Nix app; the bridge only displays, over a token-checked socket, with no network permission and no new SELinux rule | `extras/NixBridge`, [docs/workstation.md](docs/workstation.md) |
+| Read with Claude (build 28+): its own app — pick an image, take a photo or share one (sign, menu, label, page, handwriting, screenshot) and get the writing transcribed and translated, with follow-up questions; the phone's TPU finds the writing and Claude gets full-resolution crops of it, on the user's own Claude login ([docs/art-feed-claude.md](docs/art-feed-claude.md)) | `extras/ReadClaude`; dev build + phone install: `steps/read-dev.sh` |
+| Bench (build 28+): engineering reading — computing infrastructure and hardware utilization across embedded, IoT, industrial automation, RF/signals, infrastructure and silicon; 33 engineering blogs, arXiv, Hacker News / Lobsters / forums, FOSDEM + CCC talks; ranked on the phone's TPU from what you save and open, with variety; Claude explains a piece or suggests how to use it on your hardware only when you tap ([docs/bench.md](docs/bench.md)) | `extras/Bench`; dev build + phone install: `steps/bench-dev.sh` |
+| Messaging (build 29+): Copy code from one-time-code notifications, Send later (long-press Send), scam warning for SMS/MMS from unknown senders scored on the phone's TPU, learning from your Mark as scam / Not a scam (nothing leaves the phone; contacts never checked), Read with Claude on a picture, Everforest dark look ([docs/messaging.md](docs/messaging.md)) | `patches/packages/apps/Messaging`, `extras/NixBridge` (TpuEmbedStart) |
+| Updates over the air (build 29+): the Updater gets new builds from the owner's machine over the tailnet — HTTPS with a certificate only the Updater trusts, for that address only; OTAs still verified against the release key ([docs/updates.md](docs/updates.md)) | `patches/packages/apps/Updater`, `steps/publish-update.sh` |
 | `user` build variant | not `userdebug` like official builds |
 
 ## Findings worth knowing (Android 17 / LineageOS 24 / rango)

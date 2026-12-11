@@ -18,14 +18,14 @@ TS_PORT=41641
 LOCAL=25000      # netd RULE_PRIORITY_LOCAL_ROUTES (Android 17)
 LAN4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16"
 LAN6="fe80::/10 fc00::/7"
-lan() {   # lan add|del — output to /dev/null: iproute2 7 probes the terminal size of its stdout (ioctl TIOCGWINSZ on init's pipe → SELinux denial in tailnet_tun, build 26)
+lan() {   # lan add|del — all three std fds on /dev/null: iproute2 7 probes the terminal (ioctl TIOCGWINSZ) on init's pipe → SELinux denial in tailnet_tun. Build 27 redirected only stdout/stderr and the denial stayed (path pipe: = stdin) → stdin too (build 28)
   for n in $LAN4; do
-    $IP rule "$1" priority 12999 to "$n" ipproto udp sport $TS_PORT goto $LOCAL >/dev/null 2>&1
-    $IP rule "$1" priority 25001 to "$n" ipproto udp sport $TS_PORT unreachable >/dev/null 2>&1
+    $IP rule "$1" priority 12999 to "$n" ipproto udp sport $TS_PORT goto $LOCAL </dev/null >/dev/null 2>&1
+    $IP rule "$1" priority 25001 to "$n" ipproto udp sport $TS_PORT unreachable </dev/null >/dev/null 2>&1
   done
   for n in $LAN6; do
-    $IP -6 rule "$1" priority 12999 to "$n" ipproto udp sport $TS_PORT goto $LOCAL >/dev/null 2>&1
-    $IP -6 rule "$1" priority 25001 to "$n" ipproto udp sport $TS_PORT unreachable >/dev/null 2>&1
+    $IP -6 rule "$1" priority 12999 to "$n" ipproto udp sport $TS_PORT goto $LOCAL </dev/null >/dev/null 2>&1
+    $IP -6 rule "$1" priority 25001 to "$n" ipproto udp sport $TS_PORT unreachable </dev/null >/dev/null 2>&1
   done
 }
 case "$1" in

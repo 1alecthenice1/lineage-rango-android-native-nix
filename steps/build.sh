@@ -24,12 +24,20 @@ case "${1:-start}" in
     prefix="build$seed/$(date -u +%Y%m%dT%H%M%SZ)"
     prefix_file=$HOME/phone/rango/builds/.prefix-$seed; mkdir -p "${prefix_file%/*}"
     gcloud storage buckets describe "gs://$BUCKET" >/dev/null 2>&1 || fail "no bucket gs://$BUCKET — run steps/bucket-setup.sh"
-    rsync -a --delete -e "ssh ${SSH_OPTS[*]}" vm/remote-build.sh vm/upload.sh vm/Containerfile patches extras "builder@$(vm_ip):/src/" || fail "copy"
+    rsync -a --delete -e "ssh ${SSH_OPTS[*]}" vm/remote-build.sh vm/upload.sh vm/cache.sh vm/early-cache.sh vm/Containerfile patches extras "builder@$(vm_ip):/src/" || fail "copy"
     if [ "${BUILD_ENV:-container}" = container ]; then
       # same uid inside (keep-id) so /src stays builder-owned; HOME on /src
       # seccomp unconfined: Bazel's linux-sandbox (kernel build) creates nested namespaces;
       # no pids limit + host ulimits: podman's default 2048 pids broke 56 parallel javac/turbine
-      run='mkdir -p /src/home /src/ctx && podman build -q '"${APT_SNAPSHOT+--build-arg APT_SNAPSHOT=$APT_SNAPSHOT}"' -t lineage-env -f /src/Containerfile /src/ctx >/dev/null && podman run --rm --userns=keep-id --security-opt seccomp=unconfined --pids-limit=-1 --ulimit host -e HOME=/src/home -e SYNC='"${SYNC:-1}"' -v /src:/src -w /src lineage-env bash /src/remote-build.sh'
+      img='mkdir -p /src/home /src/ctx && podman build -q '"${APT_SNAPSHOT+--build-arg APT_SNAPSHOT=$APT_SNAPSHOT}"' -t lineage-env -f /src/Containerfile /src/ctx >/dev/null'
+      # build cache (build 29, vm/cache.sh): .repo + ccache + factory image from the bucket before a
+      # fresh run (CACHE=0 skips it); never fatal — without a cache the build starts from scratch
+      restore=true
+      [ "${SYNC:-1}" = 1 ] && [ "${CACHE:-1}" = 1 ] && restore='podman run --rm --userns=keep-id --network host -v /src:/src lineage-env bash /src/cache.sh restore '"$BUCKET"
+      # early save of .repo + factory right after the sync (vm/early-cache.sh), in the background
+      early=true
+      [ "${SYNC:-1}" = 1 ] && [ "${CACHE:-1}" = 1 ] && early='{ bash /src/early-cache.sh '"$BUCKET ${prefix//\//-}"' > /src/cache-early.log 2>&1 & }'
+      run="$img && { $restore || true; } && $early && "'podman run --rm --userns=keep-id --security-opt seccomp=unconfined --pids-limit=-1 --ulimit host -e HOME=/src/home -e SYNC='"${SYNC:-1}"' -v /src:/src -w /src lineage-env bash /src/remote-build.sh'
       # then hand the output to the bucket (vm/upload.sh; --network host: metadata server)
       up='podman run --rm --userns=keep-id --network host -v /src:/src lineage-env bash /src/upload.sh '"$BUCKET $prefix"
     else

@@ -1,0 +1,31 @@
+// Bench (build 28): reading on computing infrastructure and hardware utilization — embedded,
+// IoT, industrial automation, RF/signals, infrastructure, silicon — from engineering blogs,
+// arXiv, Hacker News / Lobsters / forums and conference talks, ranked on the phone (TPU
+// embeddings), with Claude on a tap (art-ask in Nix-on-Droid, context "article").
+// Plain framework APIs only, so steps/bench-dev.sh can build it on the build host.
+android_app {
+    name: "Bench",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "current",
+    min_sdk_version: "34",
+    target_sdk_version: "36",
+    // privileged = priv_app domain: sepolicy 0003 lets priv apps reach the Nix app's sockets
+    // (the TPU embedding server, art-ask). No privileged permissions requested.
+    privileged: true,
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+    required: ["default-permissions-lineage.rango.bench.xml"],
+}
+
+// Nix-on-Droid's RUN_COMMAND, granted by the default-grant policy (first boot, each OTA): starts
+// the TPU embedding server (tpu-embedd) and Bench's Claude server (art-askd … bench)
+prebuilt_etc {
+    name: "default-permissions-lineage.rango.bench.xml",
+    src: "default-permissions-lineage.rango.bench.xml",
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bench icon (2026-12-05): same calm style as Workstation and Read with Claude — flat
+     Everforest dark, a thin cream chip outline with pins and a green signal trace, all vector. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_bench_bg" />
+    <foreground android:drawable="@drawable/ic_bench_fg" />
+    <monochrome android:drawable="@drawable/ic_bench_mono" />
+</adaptive-icon>
