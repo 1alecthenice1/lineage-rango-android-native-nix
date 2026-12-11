@@ -21,39 +21,16 @@ multiprocessing, interactive bash). Updates install via the Updater app (from ou
 own update server or a local file) **and** recovery sideload, all accepting only our
 key. No root (Magisk is optional at signing time, off since build 10).
 
-## Engineering highlights
-
-The short version, for readers who don't build Android:
-
-- **Change control.** Nothing reaches the phone unchecked. Before a build, a script
-  checks that every patch still applies to today's upstream code and that the
-  public copy of this repo contains no personal details. After it, a second script
-  checks the output (every patch present, signing and update rules, every added
-  app). Updates are signed, and the phone accepts only our key.
-- **Fault-tolerant, cost-controlled cloud work.** Builds run on a 56-core spot VM:
-  about half the normal price, but Google may reclaim it at any time. The pipeline
-  notices, starts a new VM (in another zone if needed; the last try on a regular VM)
-  and resumes from a build cache. Build 32 was reclaimed 30 minutes in and
-  finished without anyone stepping in. About $2.20 a build; nothing runs between
-  builds, a hard time limit ends a forgotten VM, and a budget alert watches the
-  account.
-- **Least privilege and key custody.** The cloud VM never sees a signing key; it
-  can only upload to one bucket (upload-only service account). Signing happens at
-  home, the keys stay there, and their backup is encrypted.
-- **Alerting.** A phone notification at every outcome (ready, failed, VM reclaimed,
-  VM unreachable, VM left running and costing money), with step names only, no
-  log contents.
-- **Written findings.** Every non-obvious failure (verified boot refusing a
-  relock, a crash loop in a system app, fingerprint enrollment hanging) is written
-  down below with its cause and fix.
-
 ## In plain terms
 
 This is my personal Android operating system for the Pixel 10 Pro Fold. I build LineageOS from source on a temporary Google Cloud server, sign it with my own keys at home, and relock the phone's bootloader so it only accepts software I signed. It is the full working example behind [android-native-nix](https://github.com/1alecthenice1/android-native-nix).
 
 **What it shows:**
-- **A repeatable build pipeline:** scripted steps create the cloud server, build, hand off the output through a storage bucket, and delete the server. A fresh build costs about $2.20; a forgotten server shuts itself off.
-- **Security kept intact:** verified boot with my own keys, updates that only install if I signed them, and no root by default.
+- **A repeatable build pipeline:** scripted steps create the cloud server, build, hand off the output through a storage bucket, and delete the server. A fresh build costs about $2.20; a forgotten server shuts itself off, and a budget alert watches the account.
+- **Recovery without a person:** the build server is a spot VM (about half price, but Google can reclaim it at any time). When that happens the pipeline starts a new one, in another zone if needed and the last try on a regular VM, and resumes from a build cache. Build 32 was reclaimed 30 minutes in and finished on its own.
+- **Change control:** before each build a script checks that every patch still applies to today's upstream code and that this public copy contains no personal details; after it, a second script checks the output (every patch present, signing and update rules, every added app).
+- **Security kept intact:** verified boot with my own keys, updates that only install if I signed them, and no root by default. The cloud server never sees a signing key and can only upload to one bucket.
+- **Alerting:** a phone notification at every outcome (ready, failed, server reclaimed, server unreachable, server left running), with step names only.
 - **Troubleshooting written down:** every problem hit during the build (hardware quirks, signing failures, an app that crashed every 12 seconds) is recorded with its cause and fix under *Findings worth knowing*.
 - **AI on the device:** Claude on the art feed and an on-phone coding Workstation, both running without extra permissions (details in the *Additions* table).
 
