@@ -27,8 +27,8 @@ This is my personal Android operating system for the Pixel 10 Pro Fold. I build 
 
 **What it shows:**
 - **A repeatable build pipeline:** scripted steps create the cloud server, build, hand off the output through a storage bucket, and delete the server. A fresh build costs about $2.20; a forgotten server shuts itself off, and a budget alert watches the account.
-- **Recovery without a person:** the build server is a spot VM (about half price, but Google can reclaim it at any time). When that happens the pipeline starts a new one, in another zone if needed and the last try on a regular VM, and resumes from a build cache. Build 32 was reclaimed 30 minutes in and finished on its own.
-- **Change control:** before each build a script checks that every patch still applies to today's upstream code and that this public copy contains no personal details; after it, a second script checks the output (every patch present, signing and update rules, every added app).
+- **Automatic failover:** the build server is a spot VM (about half price, but Google can reclaim it at any time). When that happens the pipeline starts a new one, in another zone if needed and the last try on a regular VM, and resumes from a build cache. Build 32 was reclaimed 30 minutes in and finished on its own.
+- **Change control and verification:** before each build a script checks that every patch still applies to today's upstream code and that this public copy contains no personal details; after it, a second script checks the output (every patch present, signing and update rules, every added app).
 - **Security kept intact:** verified boot with my own keys, updates that only install if I signed them, and no root by default. The cloud server never sees a signing key and can only upload to one bucket.
 - **Alerting:** a phone notification at every outcome (ready, failed, server reclaimed, server unreachable, server left running), with step names only.
 - **Troubleshooting written down:** every problem hit during the build (hardware quirks, signing failures, an app that crashed every 12 seconds) is recorded with its cause and fix under *Findings worth knowing*.
