@@ -39,6 +39,10 @@ final class Topics {
         new Topic("silicon", "Silicon",
             "\\bcpu|\\bgpu|\\bnpu|\\btpu|asic|chip|silicon|semiconductor|processor|microarchitecture|risc-?v|\\barm\\b|x86|dram|\\bhbm\\b|pcie|\\bcxl\\b|accelerator|transistor|\\bdie\\b|wafer|tsmc|fpga|verilog|vhdl|cache|simd|vector unit|memory bandwidth",
             "Processors and hardware design: CPU and GPU microarchitecture, accelerators and NPUs, memory systems, FPGAs, chip design, and how software uses caches, SIMD and memory bandwidth."),
+        // build 33: the reader works toward data center critical facility operations
+        new Topic("facilities", "Critical facilities",
+            "critical facilit|mission.?critical|data.?cent(?:er|re)|hyperscale|colocation|(?-i:UPS)\\b|uninterruptible|switchgear|\\bgenset|standby generator|backup generator|diesel generator|transfer switch|(?-i:ATS)\\b|(?-i:STS)\\b|(?-i:PDU)\\b|busway|medium.?voltage|substation|arc.?flash|nfpa.?70e|nfpa.?70b|lockout|tagout|(?-i:LOTO)\\b|power distribution|n\\+1|2n redundan|concurrently maintainable|tier (?:iii|iv)\\b|uptime institute|(?-i:PUE)\\b|(?-i:WUE)\\b|chiller|(?-i:CRAH)\\b|(?-i:CRAC)\\b|cooling tower|liquid cooling|immersion cooling|direct.?to.?chip|cold plate|hot aisle|cold aisle|(?-i:BMS)\\b|building management|(?-i:EPMS)\\b|(?-i:DCIM)\\b|commissioning|power grid|grid connection|interconnection|large.?load|ai load|ercot|ferc\\b|(?-i:NEC)\\b|nfpa.?70\\b|power quality|grounding|(?-i:[GM]W)\\b|electrical maintenance|maintenance error|battery energy storage|(?-i:BESS)\\b|megawatt|gigawatt",
+            "Data centre critical facility operations: utility power, switchgear, UPS, generators and transfer switches, cooling plants and liquid cooling, redundancy and uptime, commissioning, maintenance procedures, electrical safety, building and power monitoring, and the grid capacity behind new campuses."),
     };
 
     /** the cross-cutting interest, also a seed: software that fits its hardware */

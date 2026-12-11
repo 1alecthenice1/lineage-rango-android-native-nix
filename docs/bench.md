@@ -2,7 +2,7 @@
 
 An engineering reading app (build 28): computing infrastructure and hardware utilization, and
 how software maps onto the hardware it runs on — across embedded systems, IoT, industrial
-automation, RF and signals, infrastructure and silicon. It collects public sources, ranks them on
+automation, RF and signals, infrastructure, silicon and critical facilities. It collects public sources, ranks them on
 the phone, and asks Claude only when you tap.
 
 ## Sources
@@ -14,6 +14,12 @@ All public, no logins; checked by hand on 2026-12-05 (`Source.java`).
   SemiAnalysis, SemiWiki, EE Journal, Ken Shirriff, bunnie, Phoronix, ServeTheHome, The Next
   Platform, Cloudflare, Meta Engineering, Oxide, Jane Street, Marc Brooker, Dan Luu, Brendan
   Gregg, RTL-SDR.com, Daniel Estévez, GNU Radio, Industrial Cyber, SecurityWeek ICS/OT, RealPars.
+- **Critical facilities and the data center industry (build 33, checked 2026-12-11):**
+  DatacenterDynamics, Data Center Knowledge, Data Center Frontier, DataCenterPost, Uptime
+  Institute Journal, Open Compute Project, EC&M (NEC, maintenance, power quality). Filtered by topic keywords:
+  Consulting-Specifying Engineer, Schneider Electric, POWER magazine, Utility Dive. Not used:
+  Mission Critical Magazine (no feed), NFPA news (feed gone), Eaton (403), Vertiv (feed stale
+  since 2023), r/datacenter (Reddit blocks VPN addresses anyway).
 - **Papers:** arXiv's API (cs.AR, eess.SP, eess.SY, cs.DC, cs.NI, cs.ET, cs.OS, cs.PF, cs.CR);
   arXiv's RSS is empty on weekends, the API isn't.
 - **Discussion:** Hacker News through Algolia (keyword queries, ≥ 40 points, last 7 days),

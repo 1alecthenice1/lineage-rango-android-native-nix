@@ -30,7 +30,7 @@ final class Source {
     }
 
     static final String ARXIV_CATS = "cat:cs.AR+OR+cat:eess.SP+OR+cat:eess.SY+OR+cat:cs.DC+OR+cat:cs.NI+OR+cat:cs.ET+OR+cat:cs.OS+OR+cat:cs.PF+OR+cat:cs.CR";
-    static final String HN_QUERIES = "embedded,firmware,microcontroller,FPGA,RISC-V,PLC,SCADA,SDR,radio,DSP,GPU,CPU,datacenter,kernel,IoT,silicon,semiconductor,networking,latency,reverse engineering";
+    static final String HN_QUERIES = "embedded,firmware,microcontroller,FPGA,RISC-V,PLC,SCADA,SDR,radio,DSP,GPU,CPU,datacenter,kernel,IoT,silicon,semiconductor,networking,latency,reverse engineering,liquid cooling,data center power";
 
     static final Source[] ALL = {
         // ---- engineering blogs + magazines -------------------------------------------
@@ -67,6 +67,18 @@ final class Source {
         feed("Industrial Cyber", "https://industrialcyber.co/feed/", "industrial", false),
         feed("SecurityWeek ICS/OT", "https://www.securityweek.com/category/ics-ot/feed/", "industrial", false),
         feed("RealPars", "https://www.realpars.com/blog/rss.xml", "industrial", false),
+        // ---- critical facilities + the data center industry (build 33, checked 2026-12-11) ----
+        feed("DatacenterDynamics", "https://www.datacenterdynamics.com/en/rss/", "facilities,infra", false),
+        feed("Data Center Knowledge", "https://www.datacenterknowledge.com/rss.xml", "facilities,infra", false),
+        feed("Data Center Frontier", "https://www.datacenterfrontier.com/__rss/website-scheduled-content.xml?input=%7B%22sectionAlias%22%3A%22home%22%7D", "facilities,infra", false),
+        feed("DataCenterPost", "https://datacenterpost.com/feed/", "facilities", true),
+        feed("Uptime Institute Journal", "https://journal.uptimeinstitute.com/feed/", "facilities", false),
+        feed("Open Compute Project", "https://www.opencompute.org/rss", "facilities,infra", false),
+        feed("EC&M", "https://www.ecmweb.com/__rss/website-scheduled-content.xml?input=%7B%22sectionAlias%22%3A%22home%22%7D", "facilities", false),
+        feed("Consulting-Specifying Engineer", "https://www.csemag.com/feed/", "", true),
+        feed("Schneider Electric blog", "https://blog.se.com/feed/", "", true),
+        feed("POWER magazine", "https://www.powermag.com/feed/", "", true),
+        feed("Utility Dive", "https://www.utilitydive.com/feeds/news/", "", true),
         // ---- research papers ----------------------------------------------------------
         new Source("arXiv", Type.ARXIV, "paper",
             "https://export.arxiv.org/api/query?search_query=" + ARXIV_CATS + "&sortBy=submittedDate&sortOrder=descending&max_results=120",
