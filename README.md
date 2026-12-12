@@ -14,7 +14,7 @@ The device-independent native-Nix part is published separately and documented th
 repository is its worked example: the complete build, signing, relock and update
 pipeline for one device.
 
-Status (2026-12-11): 32 builds since the first on 2026-11-13, each installed on the
+Status (2026-12-12): 33 builds since the first on 2026-11-13, each installed on the
 phone as a signed update with the bootloader locked with our key. Native Nix test
 suite all passing (glibc programs, `home-manager switch`, local builds, Python
 multiprocessing, interactive bash). Updates install via the Updater app (from our
@@ -102,6 +102,7 @@ The rest of this page is the full technical record.
 | Read with Claude (build 28+): its own app — pick an image, take a photo or share one (sign, menu, label, page, handwriting, screenshot) and get the writing transcribed and translated, with follow-up questions; the phone's TPU finds the writing and Claude gets full-resolution crops of it, on the user's own Claude login ([docs/art-feed-claude.md](docs/art-feed-claude.md)) | `extras/ReadClaude`; dev build + phone install: `steps/read-dev.sh` |
 | Bench (build 28+): engineering reading — computing infrastructure and hardware utilization across embedded, IoT, industrial automation, RF/signals, infrastructure, silicon and (build 33+) critical facilities; engineering blogs and data center trade press, arXiv, Hacker News / Lobsters / forums, FOSDEM + CCC talks; ranked on the phone's TPU from what you save and open, with variety; Claude explains a piece or suggests how to use it on your hardware only when you tap ([docs/bench.md](docs/bench.md)) | `extras/Bench`; dev build + phone install: `steps/bench-dev.sh` |
 | Messaging (build 29+): Copy code from one-time-code notifications, Send later (long-press Send), scam warning for SMS/MMS from unknown senders scored on the phone's TPU, learning from your Mark as scam / Not a scam (nothing leaves the phone; contacts never checked), Read with Claude on a picture, Everforest dark look ([docs/messaging.md](docs/messaging.md)) | `patches/packages/apps/Messaging`, `extras/NixBridge` (TpuEmbedStart) |
+| Clipboard sync (build 33+): text copied on the phone appears on the board and back, over the tailnet; the board accepts only the phone's tailnet node; sensitive copies (password managers) never leave; platform-signed for background clipboard access but its own app user with four permissions ([docs/clipsync.md](docs/clipsync.md)) | `extras/ClipSync`; the board's side is a small service in its own NixOS configuration, not in this repo (the protocol is in the docs); dev: `steps/clipsync-dev.sh` |
 | Updates over the air (build 29+): the Updater gets new builds from the owner's machine over the tailnet — HTTPS with a certificate only the Updater trusts, for that address only; OTAs still verified against the release key ([docs/updates.md](docs/updates.md)) | `patches/packages/apps/Updater`, `steps/publish-update.sh` |
 | `user` build variant | not `userdebug` like official builds |
 
@@ -161,6 +162,9 @@ The rest of this page is the full technical record.
   Build 11 workaround on the phone: `adb shell pm disable-user --user 0
   com.google.android.mosey` (re-enable with `pm enable` after build 12).
   `steps/check-build.sh` checks the PRESIGNED entry.
+  On 2026-12-07 LineageOS removed the extension from rango altogether ("Nuke mosey for
+  now": it crashes every couple of minutes, the same re-signing problem); from build 33 our
+  patch puts the block back with `;PRESIGNED` (build 32 ran it without a single crash).
 - **Root image extras** need `PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST`.
 
 ## Cost

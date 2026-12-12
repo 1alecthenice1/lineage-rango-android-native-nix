@@ -65,6 +65,8 @@ PRODUCT_PACKAGES += Bench
 PRODUCT_PACKAGES += rango_tailscaled rango_tailscale rango_tun2socks rango_tailnet_ip tailnet-routes tailnet-login
 # build 20: Tailnet tile + auto-start on chosen networks (extras/TailnetSwitch, system user)
 PRODUCT_PACKAGES += TailnetSwitch
+# build 33: clipboard sync with the build host over the tailnet (extras/ClipSync, platform key, docs/clipsync.md)
+PRODUCT_PACKAGES += ClipSync
 
 # Updates: no official channel (our recovery only accepts OTAs signed with our
 # key, so offering LineageOS's builds would just fail after a 1.7 GB download).

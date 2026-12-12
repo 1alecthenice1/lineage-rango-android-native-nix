@@ -343,6 +343,15 @@ if ts in names:
       "sepolicy (build 20+): tun2socks may set tailnet0's MTU/flags (unix_dgram_socket ioctls)")
 else:
     print("note  no TailnetSwitch in this build (build 20+)")
+# build 33: clipboard sync (platform key, own app user, persistent) + keyboard fix
+cs = "SYSTEM_EXT/priv-app/ClipSync/ClipSync.apk"
+if cs in names:
+    r(dex_has(cs, "Llineage/rango/clipsync/Sync;") and dex_has(cs, "Llineage/rango/clipsync/ClipTile;"),
+      "ClipSync (build 33+): sync + tile compiled in")
+    r(re.search(r'^name="ClipSync\.apk" certificate="[^"]*platform', read("META/apkcerts.txt"), re.M) is not None,
+      "apkcerts: ClipSync.apk on the platform key (background clipboard)")
+else:
+    print("note  no ClipSync in this build (build 33+)")
 # build 21: shields up at every tailnet start (peers reached the phone's localhost)
 rc = "SYSTEM_EXT/etc/init/tailnet.rc"
 if rc in names and "service tailnet-prefs" in read(rc):

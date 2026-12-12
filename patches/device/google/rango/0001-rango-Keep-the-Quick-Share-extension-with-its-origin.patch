@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1alecthenice1 <188545014+1alecthenice1@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 21:20:44 +0000
+Subject: [PATCH] rango: Keep the Quick Share extension, with its original
+ signature
+
+Upstream removed MoseyApp ("Nuke mosey for now", 5b1cd5e: it crashes every
+couple of minutes). The crash is the signature: MoseyApp calls Google Play
+services' Nearby Share API, which only serves Google-signed callers. Without
+;PRESIGNED it is re-signed with the platform key, and every call fails with
+"SecurityException: Denied access to unsuspend method" -> the app crash-loops.
+With ;PRESIGNED it keeps Google's signature and runs without crashes (build 32:
+no crashes in over a day). This brings the block back with that fix.
+---
+ rango/proprietary-files.txt | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/rango/proprietary-files.txt b/rango/proprietary-files.txt
+index a1ca525..dd328fd 100644
+--- a/rango/proprietary-files.txt
++++ b/rango/proprietary-files.txt
+@@ -170,6 +170,15 @@ system_ext/etc/permissions/privapp-permissions-google-se.xml:system_ext/etc/perm
+ # Plugin provider
+ system_ext/framework/laguna-plugin-provider.jar
+ 
++# Quick Share extension
++system_ext/bin/mosey_server
++system_ext/etc/default-permissions/default-permissions-com.google.android.mosey.xml
++system_ext/etc/init/mosey.rc
++system_ext/etc/permissions/privapp-permissions-com.google.android.mosey.xml
++system_ext/etc/vintf/manifest/manifest_mosey.xml
++system_ext/lib64/libmosey_daemon_ffi.so
++system_ext/priv-app/MoseyApp/MoseyApp.apk;PRESIGNED
++
+ # Radio
+ system_ext/etc/default-permissions/default-permissions-euiccpixel.xml
+ system_ext/etc/permissions/com.android.omadm.radioconfig.xml
+-- 
+2.51.2
+

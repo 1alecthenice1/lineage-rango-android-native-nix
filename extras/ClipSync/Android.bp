@@ -1,0 +1,21 @@
+// Clipboard sync (build 33): text copied on the phone appears on the board and back, over the
+// tailnet (docs/clipsync.md). Platform certificate because reading the clipboard from the
+// background needs READ_CLIPBOARD_IN_BACKGROUND (signature|role) and hiding the "pasted from
+// your clipboard" toast needs SUPPRESS_CLIPBOARD_ACCESS_NOTIFICATION (signature). No
+// sharedUserId: it runs as its own app user, not as system. Persistent (privileged + system
+// image) so Android keeps its one connection alive without a notification.
+android_app {
+    name: "ClipSync",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    resource_dirs: ["res"],
+    sdk_version: "current",
+    min_sdk_version: "34",
+    target_sdk_version: "36",
+    certificate: "platform",
+    privileged: true,
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+}

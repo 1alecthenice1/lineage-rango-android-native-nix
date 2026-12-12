@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the board's tailnet address and the port of its clipsync service -->
+    <string name="pro_host" translatable="false">100.64.0.1</string>
+    <integer name="pro_port">47124</integer>
+</resources>

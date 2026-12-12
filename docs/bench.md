@@ -9,10 +9,10 @@ the phone, and asks Claude only when you tap.
 
 All public, no logins; checked by hand on 2026-12-05 (`Source.java`).
 
-- **Blogs and magazines (33):** Hackaday, LWN, Interrupt (Memfault), Embedded.com, Embedded
+- **Blogs and magazines (32):** Hackaday, LWN, Interrupt (Memfault), Embedded.com, Embedded
   Artistry, Bootlin, Zephyr, CNX Software, Golioth, Pete Warden, IEEE Spectrum, Chips and Cheese,
-  SemiAnalysis, SemiWiki, EE Journal, Ken Shirriff, bunnie, Phoronix, ServeTheHome, The Next
-  Platform, Cloudflare, Meta Engineering, Oxide, Jane Street, Marc Brooker, Dan Luu, Brendan
+  SemiAnalysis, SemiWiki, EE Journal, Ken Shirriff, bunnie, Phoronix, ServeTheHome,
+  Cloudflare, Meta Engineering, Oxide, Jane Street, Marc Brooker, Dan Luu, Brendan
   Gregg, RTL-SDR.com, Daniel Estévez, GNU Radio, Industrial Cyber, SecurityWeek ICS/OT, RealPars.
 - **Critical facilities and the data center industry (build 33, checked 2026-12-11):**
   DatacenterDynamics, Data Center Knowledge, Data Center Frontier, DataCenterPost, Uptime
@@ -23,14 +23,16 @@ All public, no logins; checked by hand on 2026-12-05 (`Source.java`).
 - **Papers:** arXiv's API (cs.AR, eess.SP, eess.SY, cs.DC, cs.NI, cs.ET, cs.OS, cs.PF, cs.CR);
   arXiv's RSS is empty on weekends, the API isn't.
 - **Discussion:** Hacker News through Algolia (keyword queries, ≥ 40 points, last 7 days),
-  Lobsters tags, the PLCtalk and EEVblog forums (replies folded into their thread), five
-  subreddits.
+  Lobsters tags, the PLCtalk and EEVblog forums (replies folded into their thread).
 - **Talks:** FOSDEM (selected tracks; the 4 MB schedule is streamed), media.ccc.de (the 8.5 MB
   feed is streamed and cut off after 120 items).
 
 Broad sources (magazines, Phoronix, CCC, …) keep only items that match a topic's keywords. A
-source that fails sits out 30 minutes, doubling to 12 hours. Reddit answers anonymous feed
-requests from VPN addresses with 429, so those five mostly sit out while a VPN is on.
+source that fails sits out 30 minutes, doubling to 12 hours.
+
+Removed in build 33: The Next Platform (its address no longer resolves) and the five
+subreddits (Reddit answers anonymous feed requests from VPN addresses with 429, and the phone
+is almost always on a VPN, so they were sitting out nearly all the time).
 
 The same article from several places is one item: a blog post that is also on Hacker News shows
 once, with the discussion attached. The item page shows the thread's best comments (Hacker News

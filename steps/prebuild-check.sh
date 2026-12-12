@@ -160,6 +160,17 @@ grep -q 'com.termux.nix.permission.RUN_COMMAND' extras/Bench/default-permissions
   && ok "RUN_COMMAND pre-granted (default-permissions)" || err "Bench: RUN_COMMAND not in default-permissions"
 grep -q '^PRODUCT_PACKAGES += Bench' extras/extras.mk && ok "in PRODUCT_PACKAGES" || err "Bench not in extras.mk PRODUCT_PACKAGES"
 
+sec "3e ClipSync"
+if ./steps/clipsync-dev.sh build > "$scratch/clipsync" 2>&1; then ok "compiles with -Werror (javac, d8, aapt2)"
+else err "ClipSync build failed:"; tail -15 "$scratch/clipsync" | sed 's/^/    /'; fi
+# platform-signed: only the permissions it was designed with (docs/clipsync.md)
+for p in $(grep -o 'uses-permission android:name="android.permission.[A-Z_]*"' extras/ClipSync/AndroidManifest.xml | sed 's/.*permission\.\([A-Z_]*\)"/\1/'); do
+  case "$p" in INTERNET|ACCESS_NETWORK_STATE|READ_CLIPBOARD_IN_BACKGROUND|SUPPRESS_CLIPBOARD_ACCESS_NOTIFICATION) ;; *) err "ClipSync requests android.permission.$p — it is platform-signed, keep it to the designed four" ;; esac
+done
+grep -q 'sharedUserId' extras/ClipSync/AndroidManifest.xml && err "ClipSync must not run as a shared (system) user" || ok "own app user (no sharedUserId)"
+grep -q 'certificate: "platform"' extras/ClipSync/Android.bp && ok "platform certificate (background clipboard)" || err "ClipSync: platform certificate missing — background clipboard won't work"
+grep -q '^PRODUCT_PACKAGES += ClipSync' extras/extras.mk && ok "in PRODUCT_PACKAGES" || err "ClipSync not in extras.mk PRODUCT_PACKAGES"
+
 sec "4 extras"
 n=0
 while read -r src; do

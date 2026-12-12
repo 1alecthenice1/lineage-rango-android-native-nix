@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Clipboard sync (build 33, docs/clipsync.md): one TCP connection to the board over the tailnet;
+     text copied here is sent to the board, the board's copies are set here. Not sent: copies marked
+     sensitive (ClipDescription.EXTRA_IS_SENSITIVE, set by password managers), non-text clips,
+     anything over 64 KB. Tap the quick-settings tile to switch it off. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lineage.rango.clipsync">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- signature|role: granted through the platform certificate -->
+    <uses-permission android:name="android.permission.READ_CLIPBOARD_IN_BACKGROUND" />
+    <!-- signature: no "Clipboard sync pasted from your clipboard" toast on every copy -->
+    <uses-permission android:name="android.permission.SUPPRESS_CLIPBOARD_ACCESS_NOTIFICATION" />
+
+    <application
+        android:name=".ClipSyncApp"
+        android:label="Clipboard sync"
+        android:icon="@drawable/ic_tile_clipsync"
+        android:persistent="true"
+        android:allowBackup="false">
+
+        <service
+            android:name=".ClipTile"
+            android:label="Clipboard sync"
+            android:icon="@drawable/ic_tile_clipsync"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+    </application>
+</manifest>

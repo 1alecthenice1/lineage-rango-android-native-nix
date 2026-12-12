@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1alecthenice1 <188545014+1alecthenice1@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 21:08:41 +0000
+Subject: [PATCH] LatinIME: emoji grid survives a template without its second
+ key
+
+The emoji palette sizes its grid from two template keys ('0' and '1' in
+kbd_emoji_recents). When Android Auto attaches its car display, the keyboard
+re-initialises for it and the template comes out without the second key, so
+DynamicGridKeyboard threw "Can't find template key: code=49" and the whole
+keyboard crashed (16 times in three days, each at an Android Auto session
+start). Fall back to the keyboard's most common key size when a template key
+is missing or both share a column, and never divide by a zero step. Normal
+layouts are unchanged: with both keys present the step is computed as before.
+---
+ .../keyboard/emoji/DynamicGridKeyboard.java   | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/java/src/com/android/inputmethod/keyboard/emoji/DynamicGridKeyboard.java b/java/src/com/android/inputmethod/keyboard/emoji/DynamicGridKeyboard.java
+index daeb1f9..2f50678 100644
+--- a/java/src/com/android/inputmethod/keyboard/emoji/DynamicGridKeyboard.java
++++ b/java/src/com/android/inputmethod/keyboard/emoji/DynamicGridKeyboard.java
+@@ -56,9 +56,20 @@ final class DynamicGridKeyboard extends Keyboard {
+         super(templateKeyboard);
+         final Key key0 = getTemplateKey(TEMPLATE_KEY_CODE_0);
+         final Key key1 = getTemplateKey(TEMPLATE_KEY_CODE_1);
+-        mHorizontalStep = Math.abs(key1.getX() - key0.getX());
+-        mVerticalStep = key0.getHeight() + mVerticalGap;
+-        mColumnsNum = mBaseWidth / mHorizontalStep;
++        // The template's two keys give the grid step. On some displays (seen with an Android
++        // Auto car display attached) the template comes out without its second key, or with
++        // both keys in one column; fall back to the keyboard's common key size instead of
++        // crashing the whole keyboard, and never divide by a zero step.
++        final int step = (key0 != null && key1 != null) ? Math.abs(key1.getX() - key0.getX()) : 0;
++        if (step <= 0) {
++            Log.w(TAG, "emoji template without a usable second key (key0=" + key0 + " key1="
++                    + key1 + "); using the common key width");
++        }
++        mHorizontalStep = Math.max(1, step > 0 ? step : mMostCommonKeyWidth);
++        // mMostCommonKey{Width,Height} already include the gap (KeyboardParams.updateHistogram)
++        mVerticalStep = Math.max(1, key0 != null ? key0.getHeight() + mVerticalGap
++                : mMostCommonKeyHeight);
++        mColumnsNum = Math.max(1, mBaseWidth / mHorizontalStep);
+         mMaxKeyCount = maxKeyCount;
+         mIsRecents = categoryId == EmojiCategory.ID_RECENTS;
+         mPrefs = prefs;
+@@ -70,7 +81,7 @@ final class DynamicGridKeyboard extends Keyboard {
+                 return key;
+             }
+         }
+-        throw new RuntimeException("Can't find template key: code=" + code);
++        return null;
+     }
+ 
+     public void addPendingKey(final Key usedKey) {
+-- 
+2.51.2
+
