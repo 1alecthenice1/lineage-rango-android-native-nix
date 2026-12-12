@@ -32,7 +32,7 @@ Quick Share uses: a temporary 5 GHz network between the two devices.
 | | Speed | 2.1 GB |
 |---|---|---|
 | Tailnet (through the router) | ~3 MB/s | ~12 min |
-| Direct link, raw test | 32–64 MB/s | ~1 min |
+| Direct link, build 35 on the phone (2026-12-12) | **~110 MB/s** | **~20 s** |
 
 1. The Updater sends `POST https://<server>:<direct_link.port>/v1/link` over the tailnet. The
    server accepts only the phone's tailnet node.
@@ -53,7 +53,7 @@ there: the file is identical every time.
 download carried on over the tailnet. A capture on the server showed that not one connection attempt arrived: Android 17
 drops packets to local addresses from apps that target SDK 37 and lack `ACCESS_LOCAL_NETWORK`, without an error. (Apps
 targeting 36 or lower get the permission by themselves, and so does the adb shell, which is why the raw test had worked.)
-The permission is in the patch since then, pre-granted; not yet tried on the phone.
+**Build 35**, with the permission pre-granted: 2.1 GB in about 20 s, no question asked, home Wi-Fi untouched.
 
 Pieces: `patches/packages/apps/Updater` 0004 (`download/DirectLink.java`),
 `lineage.updater.direct_link.port` in `extras/extras.mk` (remove it to switch this off).

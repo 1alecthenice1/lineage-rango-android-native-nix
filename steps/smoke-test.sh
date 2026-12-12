@@ -17,13 +17,13 @@ keep=0; [ "${1:-}" = --keep ] && keep=1
 SETTLE=${SETTLE:-8}
 [ "$(adb devices | grep -c 'device$')" = 1 ] || fail "need exactly one booted phone on adb"
 [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || fail "phone still booting"
-adb shell dumpsys window 2>/dev/null | grep -q 'mDreamingLockscreen=true\|isKeyguardShowing=true' \
+adb shell dumpsys window 2>/dev/null | grep 'mDreamingLockscreen=true\|isKeyguardShowing=true' >/dev/null \
   && fail "unlock the phone first (screens need the foreground)"
 
 # app : dev script : dev package : screens (activity class names) : grant RUN_COMMAND?
 apps=(
   "ArtFeed:artfeed:lineage.rango.artfeed.dev:lineage.rango.artfeed.PreviewActivity,lineage.rango.artfeed.SkyPreviewActivity:yes"
-  "Bench:bench:lineage.rango.bench.dev:lineage.rango.bench.BenchActivity:yes"
+  "Bench:bench:lineage.rango.bench.dev:lineage.rango.bench.BenchActivity,lineage.rango.bench.DocsActivity:yes"
   "ReadClaude:read:lineage.rango.read.dev:lineage.rango.read.ReadActivity:yes"
   "Rounds:rounds:lineage.rango.rounds.dev:lineage.rango.rounds.RoundsActivity:no"
   "NixBridge:nixbridge:lineage.rango.nixbridge.dev:lineage.rango.nixbridge.StatusActivity,lineage.rango.nixbridge.WorkstationActivity,lineage.rango.nixbridge.SearchActivity:yes"

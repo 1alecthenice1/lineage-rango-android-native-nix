@@ -344,6 +344,7 @@ public class WorkstationActivity extends Activity {
         if (now - lastAutoRestart < 120_000) { Log.w(TAG, "agent gone again within 2 min: not restarting"); return; }
         lastAutoRestart = now;
         Log.i(TAG, "agent gone: restarting it");
+        if (terms != null) terms.agent(false, false);         // "Starting…", not "didn't start"
         ensureLink();                                         // saved agent first, else a new one
     }
 
@@ -394,7 +395,11 @@ public class WorkstationActivity extends Activity {
             if (kind.equals("replay_done") && terms != null) {
                 terms.setHosts(ev.optJSONArray("hosts"));
                 terms.sync(ev.optJSONArray("terms"));
+                terms.agent(true, false);
             }
+            if (terms != null && kind.equals("starting")) terms.agent(false, false);
+            if (terms != null && kind.equals("link") && !ev.optBoolean("up")) terms.agent(false, ev.optBoolean("gone"));
+            if (terms != null && kind.equals("error") && "start".equals(ev.optString("op"))) terms.agent(false, true);
             if (kind.equals("replay_done")) { replayed = true; flushExperiment(); }
 
             if (kind.equals("link") && ev.optBoolean("gone")) { setBusy(false); autoRestart(); }
@@ -941,6 +946,7 @@ public class WorkstationActivity extends Activity {
                         android.widget.Toast.LENGTH_SHORT).show();
             }
             @Override public void reveal() { if (!termShown) showTerminal(true); }
+            @Override public void restart() { ensureLink(); }
             @Override public void openLink(String url) {
                 Uri u = Uri.parse(url);
                 if ("https".equals(u.getScheme()) || "http".equals(u.getScheme()))

@@ -15,6 +15,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -53,6 +54,7 @@ final class Terminals {
         void attachText(String label, String text);
         void openLink(String url);
         void reveal();                 // a tab finished opening: make sure the pane shows
+        void restart();                // the agent didn't start: try again
     }
 
     private static final int BG = Color.parseColor("#272e33"), BAR = Color.parseColor("#2e383c"),
@@ -95,6 +97,12 @@ final class Terminals {
     private final Map<String, Boolean> autoOpen = new LinkedHashMap<>();    // tmux → was current
     private boolean visible;
     private String pendingPaste;          // "Run in terminal" before any terminal exists
+    // before the agent is connected (the first seconds after a boot or an update) a term_open went nowhere
+    // and left a black pane (user, build 34): remember what was asked for, say so, open it when the agent is up
+    private boolean linked;
+    private boolean failed;
+    private final java.util.Set<String> wanted = new java.util.LinkedHashSet<>();    // hosts of new tabs
+    private final TextView note;
     // a scroll in a tmux tab (mouse wheel → tmux copy mode): the next typed key first takes
     // the pane out of copy mode, else it's a copy-mode command ("f" = jump prompt, 2026-11-30)
     private final java.util.Set<String> scrolled = new java.util.HashSet<>();
@@ -145,7 +153,18 @@ final class Terminals {
         view.setBackgroundColor(BG);
         view.setKeepScreenOn(false);
         view.setOnFocusChangeListener((v, has) -> host.terminalFocus(has));
-        pane.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout screen = new FrameLayout(a);
+        screen.setBackgroundColor(BG);
+        screen.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        note = new TextView(a);
+        note.setTextColor(DIM);
+        note.setTextSize(15);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding((int) (24 * dp), 0, (int) (24 * dp), 0);
+        note.setOnClickListener(v -> { if (failed) { agent(false, false); host.restart(); } });
+        screen.addView(note, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        pane.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1));
+        explain();
 
         pane.addView(extraKeys(), new LinearLayout.LayoutParams(-1, (int) (76 * dp)));
     }
@@ -166,7 +185,7 @@ final class Terminals {
 
     /** shown: focus the terminal and bring up the keyboard; a first terminal if there's none */
     void shown() {
-        if (sessions.isEmpty()) open("phone");
+        if (sessions.isEmpty() && wanted.isEmpty()) open("phone");
         view.requestFocus();
         keyboard(true);
     }
@@ -175,6 +194,7 @@ final class Terminals {
 
     /** a new tab (tmux: a fresh session name from ws-agent), or re-attach a tmux session */
     private void open(String where, String tmux) {
+        if (!linked && tmux == null) { wanted.add(where); explain(); return; }
         try {
             int cols = current != null && current.getColumns() > 0 ? current.getColumns() : 80;
             int rows = current != null && current.getRows() > 0 ? current.getRows() : 24;
@@ -199,6 +219,28 @@ final class Terminals {
         } else if (target.getEmulator() != null) {
             target.getEmulator().paste(text);
         }
+    }
+
+    /** the agent connection: up (it has replayed its state), or down; gone = given up */
+    void agent(boolean up, boolean gone) {
+        linked = up;
+        failed = gone;
+        if (up) {
+            String[] hosts = wanted.toArray(new String[0]);
+            wanted.clear();
+            for (String h : hosts) open(h, null);
+        }
+        explain();
+    }
+
+    /** what an empty pane is waiting for */
+    private void explain() {
+        boolean empty = sessions.isEmpty();
+        note.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (!empty) return;
+        note.setText(failed ? "The terminal didn't start.\nTap here to try again."
+                : !linked ? "Starting the terminal…\nAfter a restart of the phone this takes a few seconds."
+                : "No terminal open.\nTap + phone or the button next to it.");
     }
 
     private void pasteVia(String id, String text) {
@@ -371,6 +413,7 @@ final class Terminals {
                 s.ended(again ? -1 : 0, again);
             }
         if (current == null && !sessions.isEmpty()) select(sessions.values().iterator().next());
+        if (!sessions.isEmpty()) wanted.remove("phone");     // shown() asked for a first terminal; there is one already
     }
 
     private TerminalSession add(String id, String where, String title, String tmux) {
@@ -405,6 +448,7 @@ final class Terminals {
 
     private void select(TerminalSession s) {
         current = s;
+        explain();
         view.attachSession(s);
         view.onScreenUpdated();
         renderTabs();
@@ -422,6 +466,7 @@ final class Terminals {
             if (!sessions.isEmpty()) select(sessions.values().iterator().next());
         }
         renderTabs();
+        explain();
         if (sessions.isEmpty()) host.showChat();
     }
 

@@ -232,6 +232,7 @@ if nb in names and dex_has(nb, "Llineage/rango/nixbridge/WorkstationActivity;"):
               "Bench (build 28+): engineering reading app — sources, TPU ranking, Claude on a tap (art-ask context article)")
             r("SYSTEM_EXT/etc/default-permissions/default-permissions-lineage.rango.bench.xml" in names,
               "Bench (build 28+): RUN_COMMAND pre-granted (default-permissions)")
+            r(dex_has(bn, "Llineage/rango/bench/DocActivity;") and dex_has(bn, "Llineage/rango/bench/Library;"), "Bench (build 35+): Documents")
         else:
             print("note  no Bench app in this build (build 28+)")
     else:

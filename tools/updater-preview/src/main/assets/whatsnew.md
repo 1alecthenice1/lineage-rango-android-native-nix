@@ -1,3 +1,21 @@
+# Build 35
+
+## Bench
+- **Documents:** add a long manual, standard or paper as PDF or link, or share one to "Use for my job". Say what you are working on, and you get what it says for that job with page numbers, what to do next, and what isn't in it. Or it tells you plainly that it doesn't help.
+- Ask one manual, or all of them at once.
+- Tap a page number in an answer to read that page yourself.
+
+## Rounds
+- **Ask my manuals** under every finding: takes it to Bench as a question.
+- **Type in a round** (⋯ menu) for handwritten sheets or no sheet at all. A number that doesn't fit is pointed out while you are still at the gauge, and everything stays on the phone until it is saved.
+- A gauge that wasn't read no longer makes its finding disappear from the report.
+
+## Workstation
+- The terminal opens reliably after a restart of the phone. A tap during the first seconds used to leave a black screen.
+
+## Updates
+- The direct Wi-Fi link to your board was blocked by a new Android 17 permission in build 34. This should fix it, from the next update on.
+
 # Build 34
 
 ## Rounds (new app)

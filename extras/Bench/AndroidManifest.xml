@@ -26,6 +26,7 @@
         android:icon="@drawable/ic_bench"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
@@ -47,6 +48,35 @@
             android:windowSoftInputMode="adjustResize|stateHidden" />
         <activity
             android:name=".ConnectionsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <!-- Documents (build 35): long manuals and papers read for a job; share a PDF or a link to it.
+             cleartext: the board's library, plain HTTP inside the encrypted tailnet -->
+        <activity
+            android:name=".DocsActivity"
+            android:exported="true"
+            android:label="@string/docs_share"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="lineage.rango.bench.ASK_LIBRARY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".DocActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize|stateHidden" />

@@ -63,7 +63,7 @@ public class RoundsActivity extends Activity {
     static final int BG = 0xFF2D353B, CARD = 0xFF343F44, FG = 0xFFD3C6AA, GREY = 0xFF859289, GREEN = 0xFFA7C080,
             YELLOW = 0xFFDBBC7F, RED = 0xFFE67E80;
     private static final int PICK = 1, CAMERA = 2, SIDE = 4096;
-    private static final String LAST = "overview";
+    private static final String LAST = "overview", TYPED = "typed";
 
     /** one reading of the sheet under review */
     private static final class Row {
@@ -72,6 +72,8 @@ public class RoundsActivity extends Activity {
         Double read;
         Double warned;                 // the value whose "usually around …" is on the screen: only that one can be confirmed
         boolean ticked;
+        String kept;                   // typed earlier (typing a round)
+        TextView hint;
         int[] box;
         EditText field;
         CheckBox seen;
@@ -89,6 +91,7 @@ public class RoundsActivity extends Activity {
     private int sheetW, sheetH;
     private LocalDateTime when;
     private boolean known;
+    private boolean typing;                        // filled in by hand instead of read from a photo
     private File waiting;                          // the kept photo this review belongs to; null = none
     private final OnBackInvokedCallback back = this::leaveReview;
 
@@ -140,6 +143,24 @@ public class RoundsActivity extends Activity {
         body.removeAllViews();
         say(null, GREY);
         waitingList();
+        JSONObject draft = typed();
+        if (draft != null) {
+            int n = draft.optJSONObject("values") == null ? 0 : draft.optJSONObject("values").length();
+            LinearLayout l = new LinearLayout(this);
+            l.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(CARD);
+            bg.setCornerRadius(dp(14));
+            l.setBackground(bg);
+            l.setPadding(dp(12), dp(8), dp(12), dp(8));
+            l.addView(text("A typed round is not saved yet (" + n + (n == 1 ? " reading)" : " readings)"), 15, YELLOW), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            Button go = button("Continue");
+            go.setTextColor(GREEN);
+            go.setOnClickListener(v -> type());
+            l.addView(go);
+            body.addView(l);
+            body.addView(gap(new View(this), 8));
+        }
         if (overview == null) { body.addView(text("No report yet.", 15, GREY)); return; }
         TextView report = text("", 16, FG);
         report.setText(Md.render(overview.optString("report"), GREEN));
@@ -152,6 +173,15 @@ public class RoundsActivity extends Activity {
             if (f == null || f.optJSONArray("series") == null) continue;
             body.addView(gap(text(f.optString("label"), 14, f.optInt("severity") >= 2 ? YELLOW : FG), 12));
             body.addView(new Chart(this, f), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            Intent ask = manuals(f);
+            if (getPackageManager().resolveActivity(ask, 0) != null) {
+                Button m = button("Ask my manuals");
+                m.setContentDescription("Ask my manuals about " + f.optString("label"));
+                m.setOnClickListener(v -> startActivity(ask));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(6);
+                body.addView(m, lp);
+            }
         }
         body.addView(gap(text(overview.optInt("rounds") + " rounds in the record on your board. Limits and trends only — "
                 + "they show where to look; they don't replace your site's procedures.", 13, GREY), 16));
@@ -190,6 +220,65 @@ public class RoundsActivity extends Activity {
         }
         body.addView(card);
         body.addView(gap(new View(this), 8));
+    }
+
+    /** the finding as a question, opened in Bench: the reader adds what they know and sends it */
+    private static Intent manuals(JSONObject f) {
+        return new Intent("lineage.rango.bench.ASK_LIBRARY").addCategory(Intent.CATEGORY_DEFAULT).putExtra("goal",
+                "My rounds show: " + f.optString("label") + " " + f.optString("text") + ". What can cause this, and what should I check first?");
+    }
+
+    // ---- typing a round ------------------------------------------------------------------
+    /** the form for a handwritten sheet, or instead of one: kept on the phone with every number typed */
+    private void type() {
+        JSONArray a = overview == null ? null : overview.optJSONArray("points");
+        if (busy || a == null || a.length() == 0) { toast("Connect to your board once first: it knows the points of the round"); return; }
+        JSONObject draft = typed(), vals = draft == null ? new JSONObject() : draft.optJSONObject("values");
+        rows.clear();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i);
+            Row r = new Row();
+            r.id = p.optString("id");
+            r.label = p.optString("label");
+            r.unit = p.optString("unit");
+            r.dec = p.optInt("dec");
+            if (vals != null && vals.has(r.id)) r.kept = vals.optString(r.id);
+            rows.add(r);
+        }
+        typing = true;
+        known = false;
+        sheet = null;
+        when = draft != null ? time(draft.optString("t")) : LocalDateTime.now().withSecond(0).withNano(0);
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+        reviewScreen();
+    }
+
+    private JSONObject typed() {
+        String s = getPreferences(MODE_PRIVATE).getString(TYPED, null);
+        try { return s == null ? null : new JSONObject(s); } catch (JSONException e) { return null; }
+    }
+
+    private void keepTyped() {
+        if (!typing) return;
+        try {
+            JSONObject v = new JSONObject();
+            for (Row r : rows) {
+                String s = r.field == null ? r.kept : r.field.getText().toString().trim();
+                if (s != null && !s.isEmpty()) v.put(r.id, s);
+            }
+            getPreferences(MODE_PRIVATE).edit().putString(TYPED, new JSONObject().put("t", when == null ? "" : when.toString()).put("values", v).toString()).apply();
+        } catch (JSONException ignored) { }
+    }
+
+    private void dropTyped() { getPreferences(MODE_PRIVATE).edit().remove(TYPED).apply(); }
+
+    /** "usually around …" while the gauge is still in front of you; null = fits, or not known */
+    private String unusual(Row r) {
+        JSONObject e = overview == null ? null : overview.optJSONObject("expected");
+        JSONArray x = e == null ? null : e.optJSONArray(r.id);
+        Double v = number(r);
+        if (x == null || v == null || v.isNaN() || Math.abs(v - x.optDouble(0)) <= x.optDouble(1)) return null;
+        return String.format(Locale.ROOT, "usually around %." + r.dec + "f %s", x.optDouble(0), r.unit);
     }
 
     // ---- a sheet --------------------------------------------------------------------------
@@ -292,6 +381,7 @@ public class RoundsActivity extends Activity {
     // ---- review ---------------------------------------------------------------------------
     private void review(JSONObject g, Bitmap b) {
         rows.clear();
+        typing = false;
         sheet = b;
         sheetW = g.optInt("w", b.getWidth());
         sheetH = g.optInt("h", b.getHeight());
@@ -327,7 +417,8 @@ public class RoundsActivity extends Activity {
         if (when == null) t.setTextColor(YELLOW);
         t.setOnClickListener(v -> setTime());
         body.addView(t);
-        body.addView(gap(text(ask == 0 ? "All " + rows.size() + " readings were read and fit their history."
+        body.addView(gap(text(typing ? (ask == 0 ? "Type what you read; leave empty what you didn't take. It is kept on this phone until you save."
+                : ask + (ask == 1 ? " reading doesn't" : " readings don't") + " fit " + (ask == 1 ? "its" : "their") + " history:") : ask == 0 ? "All " + rows.size() + " readings were read and fit their history."
                 : (rows.size() - ask) + " readings fit their history. " + ask + (ask == 1 ? " needs" : " need") + " a look:", 16, FG), 12));
         for (Row r : rows) if (r.ask != null) body.addView(rowView(r));
         save = button(known ? "Replace the recorded round" : "Save round");
@@ -340,15 +431,21 @@ public class RoundsActivity extends Activity {
         LinearLayout.LayoutParams m = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         m.setMarginStart(dp(8));
         l.addView(no, m);
-        body.addView(gap(l, 16));
-        body.addView(gap(text("All other readings (tap a number to change it)", 14, GREY), 20));
+        if (!typing) {
+            body.addView(gap(l, 16));
+            body.addView(gap(text("All other readings (tap a number to change it)", 14, GREY), 20));
+        } else if (ask > 0) body.addView(gap(text("The others", 14, GREY), 20));
         for (Row r : rows) if (r.ask == null) body.addView(rowView(r));
+        if (typing) {
+            no.setText("Leave");
+            body.addView(gap(l, 16));
+        }
         ready();
         scroll.post(() -> scroll.scrollTo(0, 0));
     }
 
     private View rowView(Row r) {
-        String typed = r.field != null ? r.field.getText().toString() : r.read == null ? "" : String.format(Locale.ROOT, "%." + r.dec + "f", r.read);
+        String typed = r.field != null ? r.field.getText().toString() : r.kept != null ? r.kept : r.read == null ? "" : String.format(Locale.ROOT, "%." + r.dec + "f", r.read);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         LinearLayout line = new LinearLayout(this);
@@ -389,12 +486,26 @@ public class RoundsActivity extends Activity {
             label(r);
             card.addView(r.seen);
         } else card.addView(line);
+        r.hint = null;
+        if (typing && r.ask == null) {
+            r.hint = text("", 13, YELLOW);
+            r.field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+            hint(r);
+            card.addView(r.hint);
+        }
         r.field.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable e) { label(r); if (r.seen != null) r.seen.setChecked(false); ready(); }
+            @Override public void afterTextChanged(Editable e) { label(r); if (r.seen != null) r.seen.setChecked(false); hint(r); keepTyped(); ready(); }
         });
         return r.ask != null ? gap(card, 10) : card;
+    }
+
+    private void hint(Row r) {
+        if (r.hint == null) return;
+        String s = unusual(r);
+        r.hint.setText(s);
+        r.hint.setVisibility(s == null ? View.GONE : View.VISIBLE);
     }
 
     private void label(Row r) {
@@ -419,11 +530,13 @@ public class RoundsActivity extends Activity {
 
     private void ready() {
         if (save == null) return;
-        boolean ok = when != null && !busy;
+        boolean ok = when != null && !busy, any = false;
         for (Row r : rows) {
             Double v = r.field == null ? null : number(r);
+            if (v != null) any = true;
             if (v != null && v.isNaN() || r.ask != null && (r.seen == null || !r.seen.isChecked())) ok = false;
         }
+        ok &= any;
         save.setEnabled(ok);
         save.setAlpha(ok ? 1f : 0.45f);
     }
@@ -443,7 +556,7 @@ public class RoundsActivity extends Activity {
             say("Saving…", GREY);
             Board.post(this, "save", o, (code, a) -> {
                 setBusy(false);
-                if (code == 200) { Queue.remove(waiting); endReview(); show(a); toast("Round saved"); return; }
+                if (code == 200) { Queue.remove(waiting); if (typing) dropTyped(); endReview(); show(a); toast("Round saved"); return; }
                 JSONObject ask = a.optJSONObject("ask");
                 if (code == 409 && ask != null) {          // a number typed here doesn't fit either
                     for (Row r : rows) if (ask.has(r.id)) {
@@ -454,7 +567,7 @@ public class RoundsActivity extends Activity {
                     reviewScreen();
                 }
                 if (a.optBoolean("known")) { known = true; reviewScreen(); }
-                say(code == 0 ? "No connection to your board — not saved yet. Save again when you have signal" + (waiting != null ? ", or leave with Later: the photo is kept." : ".") : "Not saved: " + a.optString("error", "error " + code) + ".", RED);
+                say(code == 0 ? "No connection to your board — not saved yet. Save again when you have signal" + (waiting != null ? ", or leave with Later: the photo is kept." : typing ? ", or leave: your numbers stay on this phone." : ".") : "Not saved: " + a.optString("error", "error " + code) + ".", RED);
                 ready();
             });
         } catch (JSONException e) { say("Not saved: " + e.getMessage(), RED); }
@@ -462,6 +575,16 @@ public class RoundsActivity extends Activity {
 
     private void leaveReview() {
         if (busy) return;
+        if (typing) {
+            boolean any = false;
+            for (Row r : rows) any |= number(r) != null;
+            if (!any) { dropTyped(); endReview(); home(); refresh(); return; }
+            new AlertDialog.Builder(this).setTitle("Leave this round?").setMessage("It isn't saved yet. Your numbers stay on this phone until you come back.")
+                    .setPositiveButton("Leave", (x, w) -> { endReview(); home(); refresh(); })
+                    .setNeutralButton("Delete it", (x, w) -> { dropTyped(); endReview(); home(); refresh(); })
+                    .setNegativeButton("Keep typing", null).show();
+            return;
+        }
         AlertDialog.Builder d = new AlertDialog.Builder(this).setTitle("Leave this sheet?").setMessage("Nothing has been saved yet.")
                 .setNegativeButton("Keep checking", null)
                 .setPositiveButton("Discard", (x, w) -> { Queue.remove(waiting); endReview(); home(); refresh(); });
@@ -471,6 +594,7 @@ public class RoundsActivity extends Activity {
 
     private void endReview() {
         rows.clear();
+        typing = false;
         sheet = null;
         waiting = null;
         save = null;
@@ -485,6 +609,7 @@ public class RoundsActivity extends Activity {
         new DatePickerDialog(this, (a, y, m, d) -> new TimePickerDialog(this, (b, h, n) -> {
             when = LocalDateTime.of(y, m + 1, d, h, n);
             known = false;
+            keepTyped();
             reviewScreen();
         }, t.getHour(), t.getMinute(), true).show(), t.getYear(), t.getMonthValue() - 1, t.getDayOfMonth()).show();
     }
@@ -500,12 +625,14 @@ public class RoundsActivity extends Activity {
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
         boolean home = rows.isEmpty() && !busy;
+        m.getMenu().add(0, 5, 0, "Type in a round").setEnabled(home && overview != null);
         m.getMenu().add(0, 1, 0, "Log planned work").setEnabled(home && overview != null);
         m.getMenu().add(0, 2, 0, "Copy report").setEnabled(home && overview != null);
         m.getMenu().add(0, 3, 0, "Take back my last round").setEnabled(home);
         m.getMenu().add(0, 4, 0, "Refresh").setEnabled(home);
         m.setOnMenuItemClickListener(i -> {
             switch (i.getItemId()) {
+                case 5: type(); break;
                 case 1: work(); break;
                 case 2:
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Shift report", overview.optString("report")));

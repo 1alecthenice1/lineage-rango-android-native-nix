@@ -77,11 +77,13 @@ check)
   echo "$keys"
   [ "$(echo "$keys" | wc -l)" = 1 ] && echo "$keys" | grep -q " $pk_sha1$" || fail "a key in the chain is not ours ($pk_sha1)"
   ok "all AVB keys = ours (sha1 $pk_sha1)"
-  avbtool info_image --image "$avb/all/vbmeta.img" | grep -q 'Algorithm: *SHA256_RSA4096' || fail "vbmeta not SHA256_RSA4096"
-  flags=$(avbtool info_image --image "$avb/all/vbmeta.img" | sed -n 's/^Flags: *//p')
+  # into a file first: "avbtool | grep -q" closed the pipe at the first match, avbtool then died of a broken pipe and
+  # pipefail reported a good build as bad (build 35)
+  avbtool info_image --image "$avb/all/vbmeta.img" > "$avb/vbmeta-info.txt"
+  grep -q 'Algorithm: *SHA256_RSA4096' "$avb/vbmeta-info.txt" || fail "vbmeta not SHA256_RSA4096 ($(sed -n 's/^Algorithm: *//p' "$avb/vbmeta-info.txt"))"
+  flags=$(sed -n 's/^Flags: *//p' "$avb/vbmeta-info.txt")
   [ "$flags" = 0 ] || fail "vbmeta flags $flags (verity/verification disabled?)"
   ok "vbmeta: SHA256_RSA4096, flags 0 (verification + dm-verity on)"
-  avbtool info_image --image "$avb/all/vbmeta.img" > "$avb/vbmeta-info.txt"
   "$(pkg python3)/bin/python3" -I "$repo/tools/check-fw-descriptors.py" "$avb/vbmeta-info.txt" "$tf" \
     || fail "vbmeta lacks the firmware descriptors — the bootloader would refuse to lock (VBMETA_ONLY=1 steps/sign.sh)"
   # small images kept for `verify` (vbmeta digest over the chain)
@@ -163,7 +165,7 @@ lock)
   [ "$(cat "$avb/verified" 2>/dev/null)" = "$sums" ] || fail "'$0 verify $d' has not passed for this build"
   one_fastboot
   [ "$(fbvar unlocked)" = yes ] || fail "already locked"
-  fastboot flashing get_unlock_ability 2>&1 | grep -q 'get_unlock_ability: 1' || fail "unlock ability is 0 — OEM unlocking must be ON before locking"
+  fastboot flashing get_unlock_ability 2>&1 | grep 'get_unlock_ability: 1' >/dev/null || fail "unlock ability is 0 — OEM unlocking must be ON before locking"
   ok "unlock ability 1 (the way back stays open)"
   echo "After locking, the boot screen shows a yellow warning with the key's ID;"
   echo "ours is sha256 $pk_sha256 (compare the characters shown)."

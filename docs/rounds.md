@@ -21,6 +21,13 @@ no work photos: whether readings may be photographed and where they may be proce
   listed at the top, until it has been read and saved or discarded; at most 20, in the app's private storage.
 - **Report:** what needs attention, what to watch, with a small chart and the limit ahead. The last report stays
   readable without the board.
+- **Type in a round** (build 35): the same points as a form, for handwritten sheets or none. "Usually around …" appears as
+  soon as a number doesn't fit, from limits the phone already has, so it works without signal; every keystroke is kept until the
+  round is saved.
+- **Ask my manuals** (build 35): a finding becomes a question to the document library in Bench (docs/bench.md). Nothing is sent
+  until the reader taps Ask.
+- **Gauges that weren't read** (build 35) are named in the report, and a finding stays for up to six rounds without a new reading,
+  marked "not read this time". Before, skipping a gauge made its finding disappear.
 - **Planned work** (filters changed, tank refilled) can be logged, so it isn't mistaken for a fault.
 - One permission: INTERNET. Plain HTTP to one address inside the encrypted tailnet; the board answers this phone only.
 

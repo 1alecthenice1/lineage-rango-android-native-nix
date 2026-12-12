@@ -51,7 +51,7 @@ public class BenchActivity extends Activity {
 
     private static final String[][] MODES = {
         {Engine.MODE_FOR_YOU, "For you"}, {Engine.MODE_LATEST, "Latest"}, {Engine.MODE_SAVED, "Saved"},
-        {"themes", "Themes"}, {"source:" + Source.UPSTREAMS, "Your projects"},
+        {"docs", "Documents"}, {"themes", "Themes"}, {"source:" + Source.UPSTREAMS, "Your projects"},
         {"topic:embedded", "Embedded"}, {"topic:iot", "IoT"}, {"topic:industrial", "Industrial"},
         {"topic:rf", "RF & signals"}, {"topic:infra", "Infrastructure"}, {"topic:silicon", "Silicon"},
         {"kind:paper", "Papers"}, {"kind:talk", "Talks"}, {"kind:discussion", "Discussions"},
@@ -220,6 +220,7 @@ public class BenchActivity extends Activity {
 
     void setMode(String m) {
         if (m.equals("themes")) { themes(); return; }
+        if (m.equals("docs")) { startActivity(new Intent(this, DocsActivity.class)); return; }
         mode = m;
         query = "";
         queryVec = null;

@@ -100,3 +100,38 @@ this?** (on the reader's own hardware, from the editable *My hardware* text), wi
 `steps/bench-dev.sh` builds a dev copy on the build host and installs it next to the system app. It talks to
 Claude over 127.0.0.1, so allow its network access. It can't reach the TPU server, so it ranks by
 keywords.
+
+## Documents: a long manual, read for a job (build 35)
+
+Explain and "How would I use this?" see an article. A manual of 300 pages needs something else: somebody who knows what you are
+working on and looks it up. **Documents** (first chip on the main screen; or share a PDF or a link to "Use for my job") keeps manuals,
+standards and papers on the user's own board and asks: *What are you working on?*
+
+The answer starts with **Helps**, **Helps in part** or **Doesn't help**, then says what matters for that job with page numbers, what to do
+next, and what is not in the document and where to look instead. Follow-ups continue from there. It is told never to write a switching
+sequence, only what the approved procedure has to cover.
+
+1. The app sends the PDF to the board (after asking); the board turns it into text in a sandbox without network and keeps the text only.
+   For a link the board fetches the page itself, from public addresses only.
+2. A question goes to art-ask on the phone (context `document`). Claude sees the headings with their pages and names up to six pages
+   and three searches, like a person using the contents page.
+3. The board adds what its own search finds (word search, then EmbeddingGemma on the 40 best passages) and sends **whole pages**, about 10.
+4. Claude answers from those, and may ask for one more search first.
+
+**All documents at once:** the board ranks every page of the library and names up to five documents; Claude picks pages from their
+contents pages; the answer cites document and page, like (A p. 71). Letters stay the same through a conversation. With seven
+documents in the library, 13 of 14 questions were answered from fitting documents, or rightly turned down, at the first try; the fourteenth
+failed because a long contents page had been cut too short, which was fixed and checked again (2026-12-12, $0.06 to 0.10 and about 20 s a question).
+
+**Every page number is a link** to that page's text on the board: advice about equipment has to be checkable.
+
+Measured on public manuals of 87 to 316 pages with nine questions not used for tuning (2026-12-12): 12 of 13 expected facts in the
+answers, both questions the document couldn't answer recognised, no page number that hadn't been sent; about 14,000 tokens and 15 to 20 s
+per question. The first 24,000 characters, which is what Explain uses, failed on four of four. The whole document did as well for 5 to 10
+times the price (two questions).
+
+Limits: PDFs with real text (no scans, no drawings), English, pages counted as in the PDF. What you may put in is up to whoever owns the
+document: work documents need the employer's permission.
+
+Checked on the phone with build 35 (2026-12-12): a finding in Rounds → Ask my manuals → answer from the fitting manual after about 35 s, page
+numbers open their pages.

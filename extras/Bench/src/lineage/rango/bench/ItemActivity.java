@@ -409,6 +409,8 @@ public class ItemActivity extends Activity {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("link", item.url));
             Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
         });
+        addB(row1, Ui.button(this, "Use for my job…"), v ->       // the whole text, for something specific (DocsActivity)
+                startActivity(new Intent(this, DocsActivity.class).putExtra("url", item.url)));
         hs1.addView(row1);
         body.addView(hs1);
 
