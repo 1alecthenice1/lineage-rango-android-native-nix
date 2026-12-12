@@ -3,7 +3,7 @@
 # crashing at every launch — its background job was added after the dev copy had been tried.)
 #   ./steps/smoke-test.sh            build the dev copies, install, open every screen, check, remove
 #   ./steps/smoke-test.sh --keep     … and leave the dev copies installed
-#   ONLY=bench ./steps/smoke-test.sh only that app (artfeed | bench | read | nixbridge)
+#   ONLY=bench ./steps/smoke-test.sh only that app (artfeed | bench | read | rounds | nixbridge)
 # Per app: dev copy built from the working tree (steps/<app>-dev.sh build), installed next to the
 # system app (own package name *.dev), RUN_COMMAND granted where the app needs it, each screen
 # started; after SETTLE seconds: process still alive, no FATAL EXCEPTION / ANR for it in the log.
@@ -25,10 +25,12 @@ apps=(
   "ArtFeed:artfeed:lineage.rango.artfeed.dev:lineage.rango.artfeed.PreviewActivity,lineage.rango.artfeed.SkyPreviewActivity:yes"
   "Bench:bench:lineage.rango.bench.dev:lineage.rango.bench.BenchActivity:yes"
   "ReadClaude:read:lineage.rango.read.dev:lineage.rango.read.ReadActivity:yes"
+  "Rounds:rounds:lineage.rango.rounds.dev:lineage.rango.rounds.RoundsActivity:no"
   "NixBridge:nixbridge:lineage.rango.nixbridge.dev:lineage.rango.nixbridge.StatusActivity,lineage.rango.nixbridge.WorkstationActivity,lineage.rango.nixbridge.SearchActivity:yes"
 )
 apk_of() { case $1 in artfeed) echo ~/.cache/artfeed-dev/ArtFeed-dev.apk;; bench) echo ~/.cache/bench-dev/Bench-dev.apk;;
-                      read) echo ~/.cache/read-dev/ReadClaude-dev.apk;; nixbridge) echo ~/.cache/nixbridge-dev/NixBridge-dev.apk;; esac; }
+                      read) echo ~/.cache/read-dev/ReadClaude-dev.apk;; rounds) echo ~/.cache/rounds-dev/Rounds-dev.apk;;
+                      nixbridge) echo ~/.cache/nixbridge-dev/NixBridge-dev.apk;; esac; }
 
 bad=0
 installed=()

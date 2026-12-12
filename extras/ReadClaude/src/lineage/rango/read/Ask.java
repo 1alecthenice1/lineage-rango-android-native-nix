@@ -35,7 +35,8 @@ import java.security.SecureRandom;
  * plan. Claude runs on the user's own Claude Code login, no API key here, and gets no tools.
  * The dev copy (an ordinary app SELinux keeps away from the Nix app's sockets) uses
  * 127.0.0.1:<port>. One request per connection: JSON header + JPEG → JSON lines
- * {"delta"} … {"done"} | {"error"}.
+ * {"delta"} | {"replace"} … {"done"} | {"error"}. Build 34: for printed English the first delta is
+ * the reading of the user's own board (art-ask's EDGE_URL), then Claude's checked version replaces it.
  */
 final class Ask {
     static final String TAG = "ReadClaude";
@@ -49,6 +50,8 @@ final class Ask {
 
     interface Listener {
         void delta(String text);
+        /** the checked text takes the place of what this request has shown so far */
+        void replace(String text);
         void done();
         void error(String message);
     }
@@ -131,6 +134,7 @@ final class Ask {
             try {
                 JSONObject head = new JSONObject().put("token", token(app)).put("mode", mode)
                         .put("context", "photo").put("meta", new JSONObject()).put("crop", crop)
+                        .put("replace", true)
                         .put("image_bytes", jpegs.get(0).length);
                 if (jpegs.size() > 1) {         // several pages: sizes of the ones after the first
                     org.json.JSONArray more = new org.json.JSONArray();
@@ -151,6 +155,9 @@ final class Ask {
                     if (m.has("delta")) {
                         String d = m.getString("delta");
                         MAIN.post(() -> l.delta(d));
+                    } else if (m.has("replace")) {
+                        String d = m.getString("replace");
+                        MAIN.post(() -> l.replace(d));
                     } else if (m.has("error")) {
                         String e = m.getString("error");
                         MAIN.post(() -> l.error(e));

@@ -67,6 +67,8 @@ PRODUCT_PACKAGES += rango_tailscaled rango_tailscale rango_tun2socks rango_tailn
 PRODUCT_PACKAGES += TailnetSwitch
 # build 33: clipboard sync with the build host over the tailnet (extras/ClipSync, platform key, docs/clipsync.md)
 PRODUCT_PACKAGES += ClipSync
+# build 34: photographed rounds sheets → record, trends, shift report on the build host (extras/Rounds, docs/rounds.md)
+PRODUCT_PACKAGES += Rounds
 
 # Updates: no official channel (our recovery only accepts OTAs signed with our
 # key, so offering LineageOS's builds would just fail after a 1.7 GB download).
@@ -76,3 +78,6 @@ PRODUCT_PACKAGES += ClipSync
 # build 29: updates over the air from the build host (tailnet only, own certificate trusted by the Updater
 # alone — patches/packages/apps/Updater + extras/updater; steps/publish-update.sh writes the list)
 PRODUCT_SYSTEM_EXT_PROPERTIES += lineage.updater.uri=https://100.64.0.1:8443/{device}.json
+# build 34: in the same room the Updater asks that machine (this port) for a temporary 5 GHz network
+# and downloads over it, ~10x faster (patches/packages/apps/Updater 0004, docs/updates.md); off = remove
+PRODUCT_SYSTEM_EXT_PROPERTIES += lineage.updater.direct_link.port=8444

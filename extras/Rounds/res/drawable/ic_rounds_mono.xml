@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- clipboard with a trend line inside the 66 dp safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.25" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M46,36H39A4,4 0 0,0 35,40V72A4,4 0 0,0 39,76H69A4,4 0 0,0 73,72V40A4,4 0 0,0 69,36H62M46,32H62V40H46Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.25" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M42,64L50,57L57,61L66,50" />
+</vector>

@@ -1,0 +1,388 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1alecthenice1 <188545014+1alecthenice1@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 04:58:10 +0000
+Subject: [PATCH] Updater: download over a direct Wi-Fi link when the server is
+ in the room
+
+The server (lineage.updater.direct_link.port, next to its own port) opens a
+temporary network for as long as our request stays open; we join it beside the
+usual Wi-Fi and fetch the same OTA from its address there: 32-64 MB/s measured,
+3 MB/s through the router and the tailnet. If any part of it fails, at any
+point, the download continues from the same byte the usual way.
+
+CONNECTIVITY_USE_RESTRICTED_NETWORKS lets the Updater use that network although
+a VPN is on. Without the property nothing changes.
+---
+ ...ault-permissions_org.lineageos.updater.xml |   2 +
+ app/org.lineageos.updater.xml                 |   1 +
+ app/src/main/AndroidManifest.xml              |   8 +
+ .../updater/download/DirectLink.java          | 161 ++++++++++++++++++
+ .../download/HttpURLConnectionClient.java     | 123 +++++++++----
+ 5 files changed, 266 insertions(+), 29 deletions(-)
+ create mode 100644 app/src/main/java/org/lineageos/updater/download/DirectLink.java
+
+diff --git a/app/default-permissions_org.lineageos.updater.xml b/app/default-permissions_org.lineageos.updater.xml
+index d53347c..c2acac8 100644
+--- a/app/default-permissions_org.lineageos.updater.xml
++++ b/app/default-permissions_org.lineageos.updater.xml
+@@ -7,5 +7,7 @@
+     <exception package="org.lineageos.updater">
+         <!-- Notifications -->
+         <permission name="android.permission.POST_NOTIFICATIONS" fixed="false"/>
++        <!-- Direct Wi-Fi link to the update server -->
++        <permission name="android.permission.ACCESS_LOCAL_NETWORK" fixed="false"/>
+     </exception>
+ </exceptions>
+diff --git a/app/org.lineageos.updater.xml b/app/org.lineageos.updater.xml
+index 0d3ced7..d8b9b0b 100644
+--- a/app/org.lineageos.updater.xml
++++ b/app/org.lineageos.updater.xml
+@@ -6,6 +6,7 @@
+ <permissions>
+     <privapp-permissions package="org.lineageos.updater">
+         <permission name="android.permission.ACCESS_CACHE_FILESYSTEM"/>
++        <permission name="android.permission.CONNECTIVITY_USE_RESTRICTED_NETWORKS"/>
+         <permission name="android.permission.MANAGE_USERS" />
+         <permission name="android.permission.REBOOT"/>
+         <permission name="android.permission.RECOVERY"/>
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 6c82703..87e3064 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -9,6 +9,14 @@
+ 
+     <uses-permission android:name="android.permission.ACCESS_CACHE_FILESYSTEM" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
++    <!-- direct link to the update server (download/DirectLink.java): join it, and use it although a
++         VPN is on. ACCESS_LOCAL_NETWORK: without it Android 17 silently drops this app's packets to
++         local addresses (connect times out); granted by default-permissions -->
++    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
++    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
++    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
++    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
++    <uses-permission android:name="android.permission.CONNECTIVITY_USE_RESTRICTED_NETWORKS" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+     <uses-permission android:name="android.permission.INTERNET" />
+diff --git a/app/src/main/java/org/lineageos/updater/download/DirectLink.java b/app/src/main/java/org/lineageos/updater/download/DirectLink.java
+new file mode 100644
+index 0000000..a34f626
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/updater/download/DirectLink.java
+@@ -0,0 +1,161 @@
++/*
++ * SPDX-FileCopyrightText: 1alecthenice1
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package org.lineageos.updater.download;
++
++import android.app.ActivityThread;
++import android.content.Context;
++import android.net.ConnectivityManager;
++import android.net.MacAddress;
++import android.net.Network;
++import android.net.NetworkCapabilities;
++import android.net.NetworkRequest;
++import android.net.wifi.WifiNetworkSpecifier;
++import android.os.SystemProperties;
++import android.util.Log;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.BufferedReader;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicReference;
++
++/**
++ * A temporary Wi-Fi network straight to the update server, when it is in the same room: the way
++ * Quick Share moves files. Measured 32-64 MB/s, against 3 MB/s through the router and the
++ * tailnet.
++ *
++ * The server is asked for it over the ordinary connection (lineage.updater.direct_link.port, next
++ * to the update server's own port). It answers with one line of JSON naming the network and keeps
++ * the network up exactly as long as that request stays open. The phone joins it beside its usual
++ * Wi-Fi (Android asks once, then remembers this network for the Updater), and the same OTA is
++ * downloaded from the server's address there. Nothing else changes: TLS with our own certificate,
++ * and the OTA's signature is verified as always.
++ *
++ * open() returns null whenever any of this isn't possible; then the download goes the usual way.
++ */
++final class DirectLink implements AutoCloseable {
++    private static final String TAG = "DirectLink";
++    private static final String PORT_PROPERTY = "lineage.updater.direct_link.port";
++    private static final int JOIN_TIMEOUT_S = 40;      // includes the one-time question
++
++    private final ConnectivityManager mConnectivity;
++    private final HttpURLConnection mRequest;          // open = the server keeps the network up
++    private final ConnectivityManager.NetworkCallback mCallback;
++    private final Network mNetwork;
++    private final String mBase;
++
++    private DirectLink(ConnectivityManager connectivity, HttpURLConnection request,
++            ConnectivityManager.NetworkCallback callback, Network network, String base) {
++        mConnectivity = connectivity;
++        mRequest = request;
++        mCallback = callback;
++        mNetwork = network;
++        mBase = base;
++    }
++
++    static DirectLink open(URL file) {
++        final int port = SystemProperties.getInt(PORT_PROPERTY, 0);
++        final Context context = ActivityThread.currentApplication();
++        if (port <= 0 || context == null || !"https".equals(file.getProtocol())) {
++            return null;
++        }
++        final ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
++        HttpURLConnection request = null;
++        ConnectivityManager.NetworkCallback callback = null;
++        try {
++            request = (HttpURLConnection) new URL("https", file.getHost(), port, "/v1/link")
++                    .openConnection();
++            request.setConnectTimeout(3000);
++            request.setReadTimeout(15000);
++            request.setRequestMethod("POST");
++            request.setFixedLengthStreamingMode(0);
++            request.setDoOutput(true);
++            request.getOutputStream().close();
++            if (request.getResponseCode() != HttpURLConnection.HTTP_OK) {
++                throw new IOException("the server has no link to offer: "
++                        + request.getResponseCode());
++            }
++            final String line = new BufferedReader(new InputStreamReader(
++                    request.getInputStream(), StandardCharsets.UTF_8)).readLine();
++            final JSONObject offer = new JSONObject(line == null ? "" : line);
++            final String base = offer.getString("url");
++            if (!base.startsWith("https://")) {
++                throw new IOException("not an https address");
++            }
++
++            final WifiNetworkSpecifier specifier = new WifiNetworkSpecifier.Builder()
++                    .setSsid(offer.getString("ssid"))
++                    .setBssid(MacAddress.fromString(offer.getString("bssid")))
++                    .setWpa2Passphrase(offer.getString("passphrase"))
++                    .build();
++            final CountDownLatch answered = new CountDownLatch(1);
++            final AtomicReference<Network> joined = new AtomicReference<>();
++            callback = new ConnectivityManager.NetworkCallback() {
++                @Override
++                public void onAvailable(Network network) {
++                    joined.set(network);
++                    answered.countDown();
++                }
++
++                @Override
++                public void onUnavailable() {
++                    answered.countDown();
++                }
++            };
++            connectivity.requestNetwork(new NetworkRequest.Builder()
++                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
++                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
++                    .setNetworkSpecifier(specifier)
++                    .build(), callback, JOIN_TIMEOUT_S * 1000);
++            if (!answered.await(JOIN_TIMEOUT_S + 5, TimeUnit.SECONDS) || joined.get() == null) {
++                throw new IOException("didn't join " + offer.getString("ssid"));
++            }
++            Log.i(TAG, "direct link up");
++            return new DirectLink(connectivity, request, callback, joined.get(), base);
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();        // cancelled: the caller looks at the flag
++        } catch (IOException | JSONException | RuntimeException e) {
++            Log.i(TAG, "no direct link, downloading the usual way: " + e);
++        }
++        release(connectivity, callback, request);
++        return null;
++    }
++
++    /** The same file at the server's address on the link. */
++    HttpURLConnection connect(URL file) throws IOException {
++        final HttpURLConnection c =
++                (HttpURLConnection) mNetwork.openConnection(new URL(mBase + file.getPath()));
++        c.setConnectTimeout(8000);
++        c.setReadTimeout(8000);
++        c.setInstanceFollowRedirects(false);
++        return c;
++    }
++
++    @Override
++    public void close() {
++        release(mConnectivity, mCallback, mRequest);
++    }
++
++    private static void release(ConnectivityManager connectivity,
++            ConnectivityManager.NetworkCallback callback, HttpURLConnection request) {
++        if (callback != null) {
++            try {
++                connectivity.unregisterNetworkCallback(callback);
++            } catch (RuntimeException ignored) {
++                // never registered, or already gone after onUnavailable()
++            }
++        }
++        if (request != null) {
++            request.disconnect();
++        }
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/updater/download/HttpURLConnectionClient.java b/app/src/main/java/org/lineageos/updater/download/HttpURLConnectionClient.java
+index 70f4094..d208884 100644
+--- a/app/src/main/java/org/lineageos/updater/download/HttpURLConnectionClient.java
++++ b/app/src/main/java/org/lineageos/updater/download/HttpURLConnectionClient.java
+@@ -127,7 +127,7 @@ public class HttpURLConnectionClient implements DownloadClient {
+         private long mEta = -1;
+         private double mLastEta = -1;
+ 
+-        private final boolean mResume;
++        private boolean mResume;
+ 
+         private DownloadThread(boolean resume) {
+             mResume = resume;
+@@ -268,10 +268,98 @@ public class HttpURLConnectionClient implements DownloadClient {
+             }
+         }
+ 
++        /** Append the response to the file until it ends or the download is cancelled. */
++        private void receive(boolean justResumed) throws IOException {
++            try (
++                    InputStream inputStream = mClient.getInputStream();
++                    OutputStream outputStream = new FileOutputStream(mDestination, mResume)
++            ) {
++                mTotalBytes = mClient.getContentLengthLong() + mTotalBytesRead;
++                byte[] b = new byte[CHUNK_SIZE];
++                int count;
++                while (!isInterrupted() && (count = inputStream.read(b)) > 0) {
++                    outputStream.write(b, 0, count);
++                    mTotalBytesRead += count;
++                    calculateSpeed(justResumed);
++                    calculateEta();
++                    justResumed = false; // otherwise we will never get speed and ETA again
++                    if (mProgressListener != null) {
++                        mProgressListener.update(mTotalBytesRead, mTotalBytes, mSpeed, mEta);
++                    }
++                }
++                if (mProgressListener != null) {
++                    mProgressListener.update(mTotalBytesRead, mTotalBytes, mSpeed, mEta);
++                }
++
++                outputStream.flush();
++            }
++        }
++
++        /**
++         * Try the direct link (see DirectLink). True = the download ended there, finished or
++         * cancelled. False = use mClient as always; what already arrived is kept and mClient asks
++         * for the rest.
++         */
++        private boolean finishedOverDirectLink() throws IOException {
++            final URL original = mClient.getURL();
++            final String range = mClient.getRequestProperty("Range");
++            boolean moved = false;
++            try (DirectLink link = DirectLink.open(original)) {
++                if (isInterrupted()) {
++                    mCallback.onFailure(true);
++                    return true;
++                }
++                if (link == null) {
++                    return false;
++                }
++                moved = true;
++                mClient = link.connect(original);
++                if (range != null) {
++                    mClient.setRequestProperty("Range", range);
++                }
++                final int code = mClient.getResponseCode();
++                if (code != (mResume ? HttpURLConnection.HTTP_PARTIAL : HttpURLConnection.HTTP_OK)) {
++                    throw new IOException("Server replied with " + code + " on the direct link");
++                }
++                mCallback.onResponse(new Headers());
++                mTotalBytesRead = mResume ? mDestination.length() : 0;
++                receive(true);
++                if (isInterrupted()) {
++                    mCallback.onFailure(true);
++                    return true;
++                }
++                if (mTotalBytesRead < mTotalBytes) {
++                    throw new IOException("the direct link ended early");
++                }
++                mCallback.onSuccess();
++                return true;
++            } catch (IOException e) {
++                if (isInterrupted()) {
++                    mCallback.onFailure(true);
++                    return true;
++                }
++                Log.w(TAG, "Direct link lost, continuing the usual way", e);
++            } finally {
++                if (moved) {
++                    mClient.disconnect();
++                }
++            }
++            mClient = (HttpURLConnection) original.openConnection();
++            mTotalBytesRead = 0;
++            mResume = mDestination.length() > 0;
++            if (mResume) {
++                mClient.setRequestProperty("Range", "bytes=" + mDestination.length() + "-");
++            }
++            return false;
++        }
++
+         @Override
+         public void run() {
+             boolean justResumed = false;
+             try {
++                if (finishedOverDirectLink()) {
++                    return;
++                }
+                 mClient.setInstanceFollowRedirects(!mUseDuplicateLinks);
+                 mClient.connect();
+                 int responseCode = mClient.getResponseCode();
+@@ -293,34 +381,11 @@ public class HttpURLConnectionClient implements DownloadClient {
+                     return;
+                 }
+ 
+-                try (
+-                        InputStream inputStream = mClient.getInputStream();
+-                        OutputStream outputStream = new FileOutputStream(mDestination, mResume)
+-                ) {
+-                    mTotalBytes = mClient.getContentLengthLong() + mTotalBytesRead;
+-                    byte[] b = new byte[CHUNK_SIZE];
+-                    int count;
+-                    while (!isInterrupted() && (count = inputStream.read(b)) > 0) {
+-                        outputStream.write(b, 0, count);
+-                        mTotalBytesRead += count;
+-                        calculateSpeed(justResumed);
+-                        calculateEta();
+-                        justResumed = false; // otherwise we will never get speed and ETA again
+-                        if (mProgressListener != null) {
+-                            mProgressListener.update(mTotalBytesRead, mTotalBytes, mSpeed, mEta);
+-                        }
+-                    }
+-                    if (mProgressListener != null) {
+-                        mProgressListener.update(mTotalBytesRead, mTotalBytes, mSpeed, mEta);
+-                    }
+-
+-                    outputStream.flush();
+-
+-                    if (isInterrupted()) {
+-                        mCallback.onFailure(true);
+-                    } else {
+-                        mCallback.onSuccess();
+-                    }
++                receive(justResumed);
++                if (isInterrupted()) {
++                    mCallback.onFailure(true);
++                } else {
++                    mCallback.onSuccess();
+                 }
+             } catch (IOException e) {
+                 Log.e(TAG, "Error downloading file", e);
+-- 
+2.51.2
+

@@ -218,6 +218,10 @@ public class ReadActivity extends Activity {
                 text.append(t);
                 render();
             }
+            @Override public void replace(String t) {
+                text.setLength(start);
+                delta(t);
+            }
             @Override public void done() {
                 ask.setText("Ask");
                 setBusy(false, null);

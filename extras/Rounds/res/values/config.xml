@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rounds</string>
+    <!-- the board's tailnet address and the port of its edge service -->
+    <string name="pro_host" translatable="false">100.64.0.1</string>
+    <integer name="pro_port">47125</integer>
+</resources>

@@ -95,6 +95,7 @@ if [ -f vendor/extras/updater/rango_network_security.xml ]; then
   cp vendor/extras/updater/rango_network_security.xml packages/apps/Updater/app/src/main/res/xml/rango_network_security.xml
   mkdir -p packages/apps/Updater/app/src/main/res/raw
   cp vendor/extras/updater/rango_updates.pem packages/apps/Updater/app/src/main/res/raw/rango_updates.pem
+  cp vendor/extras/updater/rango_link.pem packages/apps/Updater/app/src/main/res/raw/rango_link.pem   # build 34: direct link
   echo "  Updater: trusts the update server certificate for its tailnet address"
 fi
 buildno=$(cut -d' ' -f1 vendor/extras/media/bootanimation.seed)

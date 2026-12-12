@@ -171,6 +171,13 @@ grep -q 'sharedUserId' extras/ClipSync/AndroidManifest.xml && err "ClipSync must
 grep -q 'certificate: "platform"' extras/ClipSync/Android.bp && ok "platform certificate (background clipboard)" || err "ClipSync: platform certificate missing — background clipboard won't work"
 grep -q '^PRODUCT_PACKAGES += ClipSync' extras/extras.mk && ok "in PRODUCT_PACKAGES" || err "ClipSync not in extras.mk PRODUCT_PACKAGES"
 
+sec "3f Rounds"
+if ./steps/rounds-dev.sh build > "$scratch/rounds" 2>&1; then ok "compiles with -Werror (javac, d8, aapt2)"
+else err "Rounds build failed:"; tail -15 "$scratch/rounds" | sed 's/^/    /'; fi
+[ "$(grep -o 'uses-permission android:name="[^"]*"' extras/Rounds/AndroidManifest.xml)" = 'uses-permission android:name="android.permission.INTERNET"' ] \
+  && ok "only permission: INTERNET" || err "Rounds asks for more than INTERNET"
+grep -q '^PRODUCT_PACKAGES += Rounds' extras/extras.mk && ok "in PRODUCT_PACKAGES" || err "Rounds not in extras.mk PRODUCT_PACKAGES"
+
 sec "4 extras"
 n=0
 while read -r src; do

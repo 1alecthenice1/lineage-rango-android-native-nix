@@ -263,6 +263,15 @@ translation as it streams in, a Copy button and follow-up questions.
   with CameraX's coordinate transform; a tap on a box takes a photo, cuts out the region and
   opens the reading; the shutter reads the whole view. The photo goes through a file descriptor
   (larger than a binder call allows).
+- **The board reads first** (build 34): with `EDGE_URL` set, art-ask sends the parts where the TPU found
+  writing (never the whole photo, unless it was cropped to its text) to the user's own board, whose NPU
+  reads print in 0.5–3.5 s. That text is shown at once, marked "not checked yet"; Claude compares it with
+  the image and returns corrections only, and the checked text takes its place (`{"replace":…}`).
+  Handwriting, other languages, an unsure reading or no board: Claude reads the image as before. Measured
+  on 7 generated documents (panel schedules, UPS logs, nameplates, labels): every number right both ways,
+  3,526 + 380 tokens instead of 4,921 + 760; 36 of 36 planted wrong digits repaired. The board alone gets
+  about 1 number in 100 wrong without noticing — hence the check.
+  Checked on the phone with build 34: the checked text replaced the first reading.
 - **Live camera** in Read with Claude (⋯ menu, the fallback): about 6 frames a second go to art-ask's `detect` request (TPU text boxes, no
   Claude); boxes are drawn over the preview; a tap takes a full-resolution photo, cropped to the
   box, read as a zoomed-in part.

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rounds (build 34, docs/rounds.md). Plain HTTP to one address: the board's, inside the encrypted tailnet. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lineage.rango.rounds"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries><intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent></queries>
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/ic_rounds"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:enableOnBackInvokedCallback="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- configChanges: a half-checked sheet survives folding and unfolding -->
+        <activity
+            android:name=".RoundsActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- share a photo of a sheet (the app asks before sending it to the board) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+        <!-- the camera app writes into one file in this app's cache: no gallery entry -->
+        <provider
+            android:name=".CaptureProvider"
+            android:authorities="lineage.rango.rounds.capture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

@@ -292,6 +292,27 @@ else:
             has_cert = any(a.read(n).strip() == pem.strip() for n in upres if n.startswith("res/") and a.getinfo(n).file_size == len(pem))
         r(any("rango_network_security" in n for n in upres) and has_cert,
           "Updater (build 29+): network security config + the build host's update certificate in the APK")
+    # build 34: download over a direct Wi-Fi link (Updater patch 0004)
+    if up and dex_has(up, "Lorg/lineageos/updater/download/DirectLink;"):
+        lp = __import__("os").path.exists("extras/updater/rango_link.pem") and open("extras/updater/rango_link.pem", "rb").read()
+        with zipfile.ZipFile(io.BytesIO(z.read(up))) as a:
+            r(bool(lp) and any(a.read(n).strip() == lp.strip() for n in a.namelist() if n.startswith("res/") and a.getinfo(n).file_size == len(lp)),
+              "Updater (build 34+): the direct link's certificate in the APK")
+        r(re.search(r"lineage\.updater\.direct_link\.port=\d+", props) is not None, "Updater (build 34+): direct link port property")
+        # build 34 lacked it: joined the link, then every connection timed out (Android 17's local network
+        # protection drops packets of apps that target SDK 37 without it; ≤ 36 get it automatically)
+        with zipfile.ZipFile(io.BytesIO(z.read(up))) as a:
+            mf = a.read("AndroidManifest.xml").replace(b"\0", b"")
+        dp = "".join(read(n) for n in names if "/default-permissions/" in n and "updater" in n.lower())
+        r(b"ACCESS_LOCAL_NETWORK" in mf and "ACCESS_LOCAL_NETWORK" in dp,
+          "Updater (build 35+): ACCESS_LOCAL_NETWORK requested and pre-granted (direct link)")
+        # by content: the source file org.lineageos.updater.xml is installed as Updater.xml
+        pa = "".join(m for n in names if "/etc/permissions/" in n and n.endswith(".xml")
+                     for m in re.findall(r'<privapp-permissions package="org\.lineageos\.updater">.*?</privapp-permissions>', read(n), re.S))
+        r("android.permission.CONNECTIVITY_USE_RESTRICTED_NETWORKS" in pa,
+          "Updater (build 34+): CONNECTIVITY_USE_RESTRICTED_NETWORKS in the privapp list (a user build won't boot without it)")
+    else:
+        print("note  Updater: no direct link in this build (build 34+)")
 # build 31: Everforest dark colours for Material You (frameworks/base 0011) + Settings icon accents
 sysui = next((n for n in names if n.endswith("/SystemUI.apk")), None)
 if sysui and dex_has(sysui, "Lcom/android/systemui/theme/EverforestColors;"):
@@ -352,6 +373,13 @@ if cs in names:
       "apkcerts: ClipSync.apk on the platform key (background clipboard)")
 else:
     print("note  no ClipSync in this build (build 33+)")
+# build 34: rounds sheets → the board (an ordinary app, not privileged)
+rd = "SYSTEM_EXT/app/Rounds/Rounds.apk"
+if rd in names:
+    r(dex_has(rd, "Llineage/rango/rounds/RoundsActivity;") and dex_has(rd, "Llineage/rango/rounds/Board;"), "Rounds (build 34+): compiled in")
+    r("SYSTEM_EXT/priv-app/Rounds/Rounds.apk" not in names, "Rounds (build 34+): not privileged")
+else:
+    print("note  no Rounds in this build (build 34+)")
 # build 21: shields up at every tailnet start (peers reached the phone's localhost)
 rc = "SYSTEM_EXT/etc/init/tailnet.rc"
 if rc in names and "service tailnet-prefs" in read(rc):

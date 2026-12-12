@@ -1,0 +1,16 @@
+// Rounds (build 34): photograph a printed rounds sheet → the user's own board reads it, compares every
+// reading with its history and asks only about the doubtful ones → record, trends, shift report
+// (docs/rounds.md). An ordinary app: no privileged permission, no Claude, network to one address only.
+android_app {
+    name: "Rounds",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "current",
+    min_sdk_version: "34",
+    target_sdk_version: "36",
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+}

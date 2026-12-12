@@ -1,3 +1,17 @@
+# Build 34
+
+## Rounds (new app)
+- Photograph a printed rounds sheet. Your board reads it, compares every reading with its history and asks only about the ones that don't fit. Then you get the trends, the limits ahead and a shift report.
+- Nothing doubtful is saved until you have looked at it. Without signal the sheet waits on the phone.
+- It starts with a made-up site to try it on.
+
+## Read with Claude
+- Your board reads printed English first, so the text is on the screen after a few seconds, marked "not checked yet". Claude then checks it against the photo, and the checked text takes its place.
+- Handwriting and other languages are read by Claude as before, and so is everything when the board is off. The board gets only the parts of the photo with writing on them.
+
+## Updates
+- When your board is nearby, the Updater downloads over a direct Wi-Fi link to it, several times faster than before. Otherwise it downloads the usual way. Android asks once whether the Updater may join the link.
+
 # Build 33
 
 ## Clipboard sync
